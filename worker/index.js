@@ -2,6 +2,8 @@ import { claimCropsterRun, finishCropsterRun, findQueuedRun, queueEnabled, renew
 import { page } from "./ui.js";
 import { buildUiDocument } from "./ui-build.js";
 import { handleDashboardMcp } from "./background-mcp.js";
+import { dispatchCropsterWorker } from "./github-cropster.js";
+import { syncHourlyFeeds } from "./hourly-feeds.js";
 import { weeklyPage } from "./weekly-ui.js";
 import { roasteryLabPage } from "./roastery-lab-ui.js";
 import { warehousePage } from "./warehouse-ui.js";
@@ -192,6 +194,11 @@ export default {
         const now=new Date();
         const week=dashboardWeek(undefined,now);
         if (!validSyncJobId(input?.runnerId)) throw new HttpError("Invalid runner reference.");
+        if (input.action==="feeds") {
+          const summary=await syncHourlyFeeds(env,{now});
+          return json({ok:true, checkedAt:summary?.checkedAt ?? null,
+            states:summary ? Object.fromEntries(summary.sources.map(source=>[source.id,source.status])) : {}});
+        }
         if (input.action==="claim") {
           const job=await claimCropsterRun(env,input.runnerId,now,input.force===true);
           if (!job) return json({ok:true,job:null});
@@ -250,19 +257,6 @@ export default {
           summary=sourceSyncSummary({weekly:{generatedAt:now.toISOString(),cropsterRefresh:readings.refresh,
             metrics:{production:readings.production,green:readings.green}},lab:{source:{}}});
           summary.sources=summary.sources.filter(source=>["production","monday","previous-production","green"].includes(source.id)||source.id.startsWith("lab-"));
-        }
-        if (status==="complete") {
-          const results=await Promise.allSettled([
-            readWeeklyDemand(week.start,{DB:env.DB,fresh:true}),
-            readWeeklyDemand(addDays(week.start,-7),{DB:env.DB,fresh:true}),
-            readExpenses({db:env.DB,env,week,now,fresh:true}),readPurchases({now,fresh:true}),
-            readCoffeeC({now,fresh:true}),readRoasteryLab(env.DB,now),readDispatchStatus({weekStart:week.start,env,now}),
-          ]);
-          const [demand,priorDemand,expenses,purchases,coffeeC,lab,dispatch]=results.map(result=>result.status==="fulfilled" ? result.value : null);
-          summary=sourceSyncSummary({weekly:{generatedAt:now.toISOString(),cropsterRefresh:readings.refresh,
-            metrics:{production:readings.production,green:readings.green,wholesale:dispatch?.wholesale,
-              demand:weeklyDemandComparison(demand,priorDemand),expenses}},lab:{...lab,purchases,coffeeC}});
-          summary.sources=summary.sources.filter(source=>source.id!=="stocktake");
         }
         summary.jobStatus=status;
         summary.status=summary.sources.length && summary.sources.every(source=>source.status==="updated") ? "complete" : "partial";
@@ -356,7 +350,10 @@ export default {
         }
         const coordinated=await coordinateDashboardSync({env,weekStart:week.start,jobId,mode:request.method === "POST" ? input.mode || "manual" : "auto",now});
         if (coordinated) {
-          if (coordinated.status === "running") return json(coordinated,202);
+          if (coordinated.status === "running") {
+            await dispatchCropsterWorker(env,coordinated,{now}).catch(()=>{});
+            return json(coordinated,202);
+          }
           const managed=coordinated.jobId ? await findDashboardSyncJob(env,coordinated.jobId,week.start) : null;
           if (managed && ["complete","failed"].includes(coordinated.status)) {
             const readings=await readCoordinatedCropster({env,row:managed,jobId:coordinated.jobId,now});

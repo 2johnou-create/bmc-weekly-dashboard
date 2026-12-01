@@ -123,7 +123,7 @@ test("snapshots read only the requested week and advertise recorded or stale evi
   const result = await readExpenses({ db, env: {}, week: { start: weekStart }, now });
   assert.equal(result.status, "recorded");
   assert.equal(result.value, 20);
-  assert.match(result.note, /does not refresh automatically/);
+  assert.match(result.note, /last verified expense reading/);
   assert.equal(calls.length, 1);
   assert.deepEqual(calls[0].args, [weekStart]);
   const older = fixture();

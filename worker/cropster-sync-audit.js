@@ -1,4 +1,5 @@
 import { dashboardWeek } from './metrics.js';
+import { readHourlyFeedCheck } from './hourly-feeds.js';
 
 export const cropsterAuditTool = {
   name:'audit_dashboard_sync',
@@ -9,7 +10,7 @@ export const cropsterAuditTool = {
 
 export async function auditCropsterSync(db, now) {
   const {start}=dashboardWeek(undefined,now);
-  const [jobs,production,schedule,stock,lab,tally,expenses]=await Promise.all([
+  const [jobs,production,schedule,stock,lab,tally,expenses,feeds]=await Promise.all([
     db.prepare(`SELECT id,phase,started_at,claimed_at,finished_at,safe_code
       FROM dashboard_source_jobs WHERE provider='pull' AND week_start=? ORDER BY started_at DESC LIMIT 8`).bind(start).all(),
     db.prepare('SELECT recorded_at FROM dashboard_cropster_readings WHERE week_start=?').bind(start).first(),
@@ -18,6 +19,7 @@ export async function auditCropsterSync(db, now) {
     db.prepare('SELECT part, recorded_at FROM dashboard_roastery_lab_cropster').all(),
     db.prepare('SELECT modified_at,checked_at FROM dashboard_private_roast_tallies WHERE week_start=?').bind(start).first(),
     db.prepare('SELECT captured_at FROM warehouse_expense_readings WHERE week_start=?').bind(start).first(),
+    readHourlyFeedCheck(db,start),
   ]);
   const at=value=>Number.isSafeInteger(value) && value>0 ? new Date(value).toISOString() : null;
   const observations={
@@ -28,6 +30,7 @@ export async function auditCropsterSync(db, now) {
   return {
     weekStart:start,checkedAt:now.toISOString(),observations,
     productionAndScheduleMatch:observations.production!==null && observations.production===observations.schedule,
+    hourlyFeeds:feeds ? {checkedAt:feeds.checkedAt, sources:feeds.sources.map(({id,status,asOf,note})=>({id,status,asOf,note}))} : null,
     runs:jobs.results.map(row=>({jobId:row.id,phase:row.phase,queuedAt:at(row.started_at),claimedAt:at(row.claimed_at),
       finishedAt:at(row.finished_at),safeCode:row.safe_code})),
   };

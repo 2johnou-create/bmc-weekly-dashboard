@@ -159,7 +159,7 @@ function recordedExpense(source, weekStart, capturedAt, now, bridgeFailed = fals
   value.asOf ||= new Date(capturedAt).toISOString();
   const stale = now.getTime() - Date.parse(value.asOf) > STALE_MS;
   value.status = stale ? "stale" : "recorded";
-  value.note = `${bridgeFailed ? "The live expense sheet could not be read. " : ""}Saved reading from the private expense sheet; it does not refresh automatically.${stale ? " This reading is more than 24 hours old." : ""} The sheet does not specify a currency code.`;
+  value.note = `${bridgeFailed ? "The live expense sheet could not be read. " : ""}Showing the last verified expense reading.${stale ? " This reading is more than 24 hours old." : ""} The sheet does not specify a currency code.`;
   return value;
 }
 
@@ -179,15 +179,16 @@ export async function saveExpenseReading(db, input, now = new Date()) {
   };
 }
 
-export async function readExpenses({ db, env = {}, week, fresh = false, now = new Date(), fetcher = fetch } = {}) {
+export async function readExpenses({ db, env = {}, week, fresh = false, persist = false, now = new Date(), fetcher = fetch } = {}) {
   const weekStart = monday(week);
   if (!weekStart || !(now instanceof Date) || !Number.isFinite(now.getTime())) return empty(weekStart, "Select a valid Monday for expenses.");
   let bridgeFailed = false;
+  let bridgeReading = null;
   if (isGoogleBridgeConfigured(env)) {
     try {
       // Each bridge call reads the sheet again, including manual fresh reads.
       const source = await callGoogleBridge(env, { action: "expenses" }, { fetcher });
-      if (!grid(source.values)) throw new Error("The expense bridge returned no grid.");
+      if (source.ok === false || !grid(source.values)) throw new Error("The expense bridge returned no grid.");
       const value = parseExpenses(source, weekStart);
       if (value.status === "live" && !value.asOf) throw new Error("Expense source time is missing.");
       if (value.asOf && Date.parse(value.asOf) > now.getTime() + 5 * 60_000) throw new Error("Future expense publication.");
@@ -195,17 +196,30 @@ export async function readExpenses({ db, env = {}, week, fresh = false, now = ne
         value.status = "stale";
         value.note += " This source reading is more than 24 hours old.";
       }
-      return value;
+      if (value.status === "live") {
+        if (persist && db) {
+          const { values, numericValues, asOf, sheetName, range } = source;
+          const payload = {weekStart, values, numericValues, asOf, sheetName, range};
+          // A temporary store failure must not hide a verified live total.
+          await saveExpenseReading(db, payload, new Date(asOf)).catch(() => {});
+        }
+        return value;
+      }
+      if (value.status === "unavailable" && value.note === "No expenses have been entered for the selected week.") return value;
+      // A temporarily malformed or stale source must not hide the last good reading.
+      bridgeReading = value;
+      bridgeFailed = true;
     } catch { bridgeFailed = true; }
   }
   if (!db || typeof db.prepare !== "function") return empty(weekStart, "The private expense sheet is not connected and no saved reading is available.");
   try {
     const row = await db.prepare("SELECT payload_json, captured_at FROM warehouse_expense_readings WHERE week_start = ?").bind(weekStart).first();
-    if (!row) return empty(weekStart, bridgeFailed ? "The live expense sheet could not be read and no saved reading exists for this week." : "No saved expense sheet reading exists for this week.");
+    if (!row) return bridgeReading ?? empty(weekStart, bridgeFailed ? "The live expense sheet could not be read and no saved reading exists for this week." : "No saved expense sheet reading exists for this week.");
     if (typeof row.payload_json !== "string" || row.payload_json.length > MAX_PAYLOAD_BYTES || !Number.isFinite(row.captured_at)
       || row.captured_at > now.getTime() + 5 * 60_000) throw new Error("Invalid saved expense reading.");
     const source = JSON.parse(row.payload_json);
     if (source.weekStart !== weekStart) throw new Error("Expense week mismatch.");
-    return recordedExpense(source, weekStart, row.captured_at, now, bridgeFailed);
+    const saved = recordedExpense(source, weekStart, row.captured_at, now, bridgeFailed);
+    return bridgeReading?.status === "stale" && !(Date.parse(saved.asOf) >= Date.parse(bridgeReading.asOf)) ? bridgeReading : saved;
   } catch { return empty(weekStart, "The saved expense sheet reading could not be loaded."); }
 }

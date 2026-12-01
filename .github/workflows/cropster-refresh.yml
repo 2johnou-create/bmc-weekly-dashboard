@@ -32,6 +32,11 @@ jobs:
           CROPSTER_RUNNER_TOKEN: ${{ secrets.CROPSTER_RUNNER_TOKEN }}
           CROPSTER_REFRESH_NOW: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_now }}
         run: node integrations/cropster-reader/src/runner.mjs claim
+      - name: Recheck independent dashboard feeds
+        continue-on-error: true
+        env:
+          CROPSTER_RUNNER_TOKEN: ${{ secrets.CROPSTER_RUNNER_TOKEN }}
+        run: node integrations/cropster-reader/src/runner.mjs feeds
       - name: Install the pinned reader and Chromium
         if: steps.claim.outputs.claimed == 'true'
         working-directory: integrations/cropster-reader

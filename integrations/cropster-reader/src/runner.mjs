@@ -98,6 +98,10 @@ async function capture() {
 try {
   if (typeof token!=='string' || token.length<32 || !process.env.RUNNER_TEMP) throw new Error('RUNNER_UNCONFIGURED');
   if (process.argv[2]==='claim') await claim();
+  else if (process.argv[2]==='feeds') {
+    const {checkedAt,states}=await send({runnerId:randomUUID(),action:'feeds'});
+    console.log(checkedAt ? JSON.stringify({checkedAt,states}) : 'Dashboard feeds already checked this hour.');
+  }
   else if (process.argv[2]==='capture') await capture();
   else if (process.argv[2]==='abandon') {
     const {jobId,runnerId}=JSON.parse(await readFile(file,'utf8'));

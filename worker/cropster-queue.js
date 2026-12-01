@@ -1,7 +1,7 @@
 import { dashboardWeek } from './metrics.js';
 import { validSyncJobId } from './cropster-reader.js';
 
-const interval = 55 * 60_000;
+const hour = 60 * 60_000;
 const maxQueueAge = 60 * 60_000;
 const leaseTime = 5 * 60_000;
 const maxRunTime = 35 * 60_000;
@@ -9,13 +9,6 @@ const active = new Set(['warming', 'reading']);
 const codePattern = /^(?:CROPSTER|RUNNER|READER)_[A-Z0-9_]{1,60}$/;
 const available = env => typeof env.CROPSTER_RUNNER_TOKEN === 'string' && /^[A-Za-z0-9_-]{32,256}$/.test(env.CROPSTER_RUNNER_TOKEN);
 export const queueEnabled = env => env.CROPSTER_RUNNER_ENABLED === 'true' && available(env);
-
-function businessHours(now) {
-  const parts = new Intl.DateTimeFormat('en-AU', {timeZone:'Australia/Sydney',weekday:'short',hour:'2-digit',hourCycle:'h23'}).formatToParts(now);
-  const day = parts.find(part => part.type === 'weekday')?.value;
-  const hour = Number(parts.find(part => part.type === 'hour')?.value);
-  return day !== 'Sat' && day !== 'Sun' && hour >= 6 && hour < 20;
-}
 
 function view(row, now) {
   const running = active.has(row.phase);
@@ -26,7 +19,7 @@ function view(row, now) {
     retryAfterMs:running ? 30_000 : Math.max(0,row.next_attempt_at-now),
     ...(row.safe_code ? {safeCode:row.safe_code} : {}),
     ...(sourceSync ? {sourceSync} : {}),
-    note:row.phase === 'warming' ? 'Cropster refresh queued. The next scheduled worker will collect it.'
+    note:row.phase === 'warming' ? 'Cropster refresh queued. A cloud worker will collect it.'
       : row.phase === 'reading' ? 'The worker is reading Cropster. Verified sections save as they finish.'
       : row.phase === 'complete' ? 'Cropster finished. The saved figures retain their capture times.'
       : 'Cropster could not update (' + row.safe_code + '). The dashboard shows the last verified readings.',
@@ -68,8 +61,9 @@ export async function coordinateCropsterQueue({env,weekStart,jobId=null,mode='au
   }
   if (mode==='auto') {
     if (latest?.phase==='failed' && latest.next_attempt_at>time) return view(latest,time);
-    if (!businessHours(now)) return {status:'complete',phase:'outside-hours',weekStart:week.start,note:'Automatic Cropster reads run during Sydney weekday business hours.'};
-    if (latest?.phase==='complete' && time-latest.claimed_at < interval) return view(latest,time);
+    // One successful capture per hour, including nights and weekends. A
+    // delayed runner does not push all later hours back.
+    if (latest?.phase==='complete' && latest.claimed_at >= Math.floor(time / hour) * hour) return view(latest,time);
   }
   // Migration can leave a legacy job active. Retire just that job when the pull
   // worker is enabled. Its verified snapshots remain in the reporting tables.

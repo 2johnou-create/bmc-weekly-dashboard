@@ -1,5 +1,7 @@
 import { auditCropsterSync, cropsterAuditTool } from './cropster-sync-audit.js';
 import { coordinateDashboardSync } from './source-coordinator.js';
+import { dispatchCropsterWorker } from './github-cropster.js';
+import { readHourlyFeedCheck, syncHourlyFeeds } from './hourly-feeds.js';
 import { privateTallyTool, saveVerifiedTally } from './private-tally.js';
 import { dashboardWeek, validDate, mondayOf } from './metrics.js';
 
@@ -13,7 +15,7 @@ const response = (value, status = 200) => Response.json(value, {status, headers:
   'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
 }});
 const tools = [
-  {name: 'refresh_dashboard_sources', description: 'Start or join the current-week dashboard source update when it is due. Queues a capture for the Cropster website worker and reports its progress. Returns progress and per-source status without business figures. Only the dashboard owner can run this tool.',
+  {name: 'refresh_dashboard_sources', description: 'Check the dashboard feeds and start or join this hour’s Cropster website capture. Returns per-source status and cloud runner progress without business figures. Only the dashboard owner can run this tool.',
     inputSchema: {type:'object', properties:{}, additionalProperties:false},
     annotations: {readOnlyHint:false, destructiveHint:false, idempotentHint:true, openWorldHint:true}},
   {name: 'check_dashboard_sync', description: 'Advance and check a saved dashboard update. Reuse its jobId and weekStart until status is complete or failed. Completed results remain available after the temporary reader record expires. Returns progress and per-source status without business figures.',
@@ -64,7 +66,7 @@ function metadata(value) {
   return result;
 }
 
-export async function handleDashboardMcp(request, env, {coordinate = coordinateDashboardSync, now = new Date()} = {}) {
+export async function handleDashboardMcp(request, env, {coordinate = coordinateDashboardSync, now = new Date(), syncFeeds = syncHourlyFeeds, dispatchWorker = dispatchCropsterWorker} = {}) {
   if (request.method !== 'POST') return response({error:'Use the authenticated MCP connection.'}, 405);
   let input;
   try {input = await inputJson(request);} catch {return response({jsonrpc:'2.0', id:null, error:{code:-32700,message:'Invalid MCP request.'}}, 400);}
@@ -101,7 +103,17 @@ export async function handleDashboardMcp(request, env, {coordinate = coordinateD
   const current = dashboardWeek(undefined,now);
   if (args.weekStart > current.start) return fail(-32602,'Choose this week or an earlier reporting week.');
   try {
-    const result = metadata(await coordinate({env, weekStart:args.weekStart || current.start, ...(check ? {jobId:args.jobId} : {mode:'auto'}), now}));
+    const weekStart = args.weekStart || current.start;
+    const currentWeek = weekStart === current.start;
+    const feeds = currentWeek && env.DB ? syncFeeds(env, {now}).catch(() => null) : null;
+    const result = metadata(await coordinate({env, weekStart, ...(check ? {jobId:args.jobId} : {mode:'auto'}), now}));
+    const [feedResult, dispatch] = await Promise.all([
+      feeds,
+      currentWeek ? dispatchWorker(env, result, {now}).catch(() => 'failed') : null,
+    ]);
+    const hourly = feedResult ?? (currentWeek && env.DB ? await readHourlyFeedCheck(env.DB, weekStart).catch(() => null) : null);
+    if (hourly) result.hourlyFeeds = {checkedAt:hourly.checkedAt, sourceStates:Object.fromEntries(hourly.sources.map(source => [source.id, source.status]))};
+    if (dispatch) result.cloudDispatch = dispatch;
     return ok({content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result});
   } catch {
     return ok({content:[{type:'text',text:'The dashboard update could not be checked. No completion is confirmed.'}],isError:true});
