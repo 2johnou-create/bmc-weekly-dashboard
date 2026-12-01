@@ -1,4 +1,4 @@
-import { adjustedRunoutMonth, maxDemandIncrease, quarterlyIncrease } from "./quarterly-demand.js";
+import { adjustedRunoutMonth, maxAverageKg, maxDemandIncrease, monthlyDemandChange, poolDemandRates } from "./demand-forecast.js";
 
 export const roasteryLabPage = String.raw`<!doctype html>
 <html lang="en-AU">
@@ -126,10 +126,15 @@ export const roasteryLabPage = String.raw`<!doctype html>
     .coverage-matrix tbody th { position:sticky; left:0; z-index:2; background:#fafbf7; font-weight:700; }
     .demand-controls { display:grid; gap:.65rem; padding:.8rem; margin:.65rem 0; border:1px solid #b8c4b5; border-radius:.6rem; }
     .demand-controls legend { padding:0 .3rem; font-weight:750; }
-    .demand-quarters,.demand-breakdown { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.55rem; }
-    .demand-quarters label { min-width:0; display:grid; gap:.2rem; font-size:.82rem; }
-    .demand-quarters input { min-width:0; width:100%; }
+    .demand-averages,.demand-breakdown { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.55rem; }
+    .demand-averages label { min-width:0; display:grid; gap:.2rem; font-size:.9rem; }
+    .demand-averages input { min-width:0; width:100%; }
+    .demand-averages small { color:var(--muted); }
+    .demand-toggle { display:flex; align-items:center; gap:.5rem; width:fit-content; cursor:pointer; }
+    .demand-toggle input { width:1.1rem; height:1.1rem; accent-color:var(--green); }
     .demand-actions { display:flex; flex-wrap:wrap; align-items:center; gap:.45rem; }
+    .demand-actions label { display:grid; gap:.15rem; }
+    .demand-actions input[type=number] { width:9rem; }
     .demand-detail { margin:.65rem 0; padding:.8rem; border:1px solid #b8c4b5; border-radius:.6rem; background:#f5f7f2; }
     .demand-detail h3 { margin:0 0 .35rem; }
     .demand-detail p { margin:.35rem 0; }
@@ -139,7 +144,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
     .demand-breakdown dd { margin:.2rem 0 0; font-weight:750; font-variant-numeric:tabular-nums; }
     .month-demand-button { display:block; width:100%; min-height:2rem; text-align:left; padding:.25rem; border:1px solid transparent; border-radius:.3rem; background:transparent; color:var(--green); font:inherit; text-decoration:underline; text-underline-offset:.2em; cursor:pointer; }
     .month-demand-button:hover,.month-demand-button[aria-pressed="true"] { border-color:#8c9d89; background:#e6eee1; }
-    @media (max-width:600px) { .demand-quarters,.demand-breakdown { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+    @media (max-width:600px) { .demand-averages,.demand-breakdown { grid-template-columns:repeat(2,minmax(0,1fr)); } }
     .coverage-matrix .group-end { border-inline-end:3px solid #8c9d89; }
     .coverage-rate { display:block; font-size:.875rem; font-weight:450; color:var(--muted); margin-top:.15rem; }
     .coverage-average { display:block; margin-top:.2rem; font-size:.8125rem; font-weight:650; line-height:1.3; color:#425749; font-variant-numeric:tabular-nums; }
@@ -364,26 +369,33 @@ export const roasteryLabPage = String.raw`<!doctype html>
               <div class="coverage-legend"><span><i class="coverage-key contracted" aria-hidden="true"></i>✓ Contracted</span><span><i class="coverage-key gap" aria-hidden="true"></i>Gap · uncontracted</span><span><i class="coverage-key unknown" aria-hidden="true"></i>? Unknown</span><span><i class="coverage-key stock-runout-key" aria-hidden="true"></i>Projected runout</span></div>
               <p id="coverageAverageNote" class="coverage-average-note"></p>
               <p id="coverageStatus" class="note" hidden></p>
-              <form id="quarterlyDemand" hidden>
+              <form id="averageOverwrite" hidden>
                 <fieldset class="demand-controls">
-                  <legend>Quarterly demand increase (%)</legend>
-                  <p class="note" id="demandHelp">Enter an increase over the current average for each quarter. Leave a quarter blank to use the average. Changes recalculate future runout and are saved in this browser.</p>
-                  <div class="demand-quarters">
-                    <label>Q1 · Jan–Mar <input id="demandQ1" type="number" min="0" max="${maxDemandIncrease}" step="any" inputmode="decimal" aria-describedby="demandHelp"></label>
-                    <label>Q2 · Apr–Jun <input id="demandQ2" type="number" min="0" max="${maxDemandIncrease}" step="any" inputmode="decimal" aria-describedby="demandHelp"></label>
-                    <label>Q3 · Jul–Sep <input id="demandQ3" type="number" min="0" max="${maxDemandIncrease}" step="any" inputmode="decimal" aria-describedby="demandHelp"></label>
-                    <label>Q4 · Oct–Dec <input id="demandQ4" type="number" min="0" max="${maxDemandIncrease}" step="any" inputmode="decimal" aria-describedby="demandHelp"></label>
+                  <legend>Average overwrite</legend>
+                  <label class="demand-toggle"><input id="useAverageOverwrite" type="checkbox"> Use my monthly averages</label>
+                  <p class="note">Enter roasted kg per month. A blank uses the three-month Cropster average for that coffee.</p>
+                  <div class="demand-averages">
+                    ${["Liberty", "Rhythm", "OH", "Decaf"].map(name => `<label>${name} <input class="average-input" data-coffee="${name}" aria-describedby="baseline${name}" type="number" min="0" max="${maxAverageKg}" step="any" inputmode="decimal" placeholder="Use average"><small id="baseline${name}"></small></label>`).join("")}
                   </div>
-                  <div class="demand-actions"><button class="button" id="applyDemand" type="submit">Apply increases</button><button class="button" id="resetDemand" type="button">Reset year</button>
-                    <p id="demandStatus" class="note" role="status"></p></div>
+                  <div class="demand-actions"><button class="button" type="submit">Apply averages</button><button class="button" id="resetAverageOverwrite" type="button">Reset averages</button></div>
+                  <p id="averageStatus" class="note" role="status"></p>
                 </fieldset>
               </form>
-              <p class="note" id="monthDemandHint" hidden>Select a month to see estimated roasted demand in kg.</p>
+              <p class="note" id="monthDemandHint" hidden>Select a month to see roasted demand and adjust its forecast.</p>
               <section id="monthDemand" class="demand-detail" aria-labelledby="monthDemandTitle" hidden>
                 <h3 id="monthDemandTitle" tabindex="-1"></h3>
                 <p id="monthDemandScenario" class="note"></p>
                 <dl id="monthDemandRows" class="demand-breakdown"></dl>
                 <p id="monthDemandSource" class="note"></p>
+                <form id="monthDemandForm" hidden>
+                  <div class="demand-actions">
+                    <label>Demand change (%) <input id="monthDemandChange" type="number" inputmode="text" min="-100" max="${maxDemandIncrease}" step="any" placeholder="0" aria-describedby="monthChangeHelp"></label>
+                    <button class="button" type="submit">Apply month</button>
+                    <button class="button" id="resetMonthDemand" type="button">Reset month</button>
+                  </div>
+                  <p id="monthChangeHelp" class="note">Use a positive number for an increase or a negative number for a decrease.</p>
+                  <p id="monthChangeStatus" class="note" role="status"></p>
+                </form>
               </section>
               <p id="coverageEmpty" class="note" hidden>Contract coverage is unavailable.</p>
               <div id="coverageScroll" class="coverage-scroll" role="region" aria-label="Yearly contract calendar. Scroll to view all coffee lanes." tabindex="0" hidden>
@@ -541,7 +553,9 @@ export const roasteryLabPage = String.raw`<!doctype html>
   </main>
   <script>
     const maxDemandIncrease = ${maxDemandIncrease};
-    ${quarterlyIncrease.toString()}
+    const maxAverageKg = ${maxAverageKg};
+    ${monthlyDemandChange.toString()}
+    ${poolDemandRates.toString()}
     ${adjustedRunoutMonth.toString()}
     const uiBuildId = '__BMC_UI_BUILD_ID__';
     const el = id => document.getElementById(id);
@@ -567,10 +581,10 @@ export const roasteryLabPage = String.raw`<!doctype html>
     let priceVersion;
     let consumptionVersion;
     let coverageData = null, coverageYear = null;
-    let selectedDemandMonth = null, demandBaseline = null, displayedDemandYear = null;
-    const quarterNumbers = [1, 2, 3, 4];
-    const quarterlyDemandKey = 'bmc-lab-quarterly-demand-v1';
-    const demandIncreases = readDemandIncreases();
+    let selectedDemandMonth = null, demandBaseline = null, baselineAverages = {}, averageInputsReady = false;
+    const averageCoffeeNames = [...blendNames, 'Decaf'];
+    const demandScenarioKey = 'bmc-lab-monthly-demand-v1';
+    const demandScenario = readDemandScenario();
     let purchases;
     let purchaseRenderDay;
     let purchaseMonth = todaySydney().slice(0, 7);
@@ -855,7 +869,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
     function projectedPoolMonth(pool) {
       return pool && ['recorded', 'partial'].includes(pool.status) && Number.isFinite(pool.totalKg) && pool.totalKg >= 0
         && Number.isFinite(pool.avgMonthlyKg) && pool.avgMonthlyKg > 0 && /^\d{4}-(0[1-9]|1[0-2])$/.test(pool.depletionMonth || '')
-        ? adjustedRunoutMonth(pool, coverageData?.currentMonth, demandIncreases) : null;
+        ? adjustedRunoutMonth(pool, coverageData?.currentMonth, demandScenario.months, activeAverages(), baselineAverages) : null;
     }
     function poolLocations(locations) {
       const list = node('ul', undefined, 'location-list');
@@ -879,7 +893,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
       ]) {
         const item = node('div'); item.append(node('dt', label), node('dd', value)); inputs.append(item);
       }
-      root.append(inputs, node('p', 'Runout starts with the last three completed months of pooled green use. Quarterly increases raise the projected use for linked pools during those months.', 'note'));
+      root.append(inputs, node('p', 'Runout starts from three months of pooled green use. Monthly changes and custom averages adjust the green use attributed to the four coffees. Unallocated use keeps its observed rate.', 'note'));
       if (pool.note) root.append(node('p', pool.note, 'note'));
       if (pool.profileNames?.length) root.append(node('p', 'Profile groups · ' + pool.profileNames.join(' · '), 'note'));
       if (pool.profileGroupIds?.length) root.append(node('p', 'Profile-group IDs · ' + pool.profileGroupIds.join(', '), 'note'));
@@ -920,7 +934,12 @@ export const roasteryLabPage = String.raw`<!doctype html>
         const grid = node('span', undefined, 'pool-summary');
         const names = [...(pool.usedFor || []), ...(pool.profileNames || [])].filter(Boolean).join(' · ');
         grid.append(node('strong', names || 'Profile lot pool'));
-        for (const [label, value] of [['Total pool', withUnit(pool.totalKg, 'kg')], ['3-month avg use', withUnit(pool.avgMonthlyKg, 'kg/mo')], ['Projected runout', monthText(projectedPoolMonth(pool)) || missing]]) {
+        const {plannedKg, otherKg} = poolDemandRates(pool, activeAverages(), baselineAverages);
+        const adjusted = Number.isFinite(plannedKg) && Number.isFinite(pool.avgMonthlyKg) &&
+          format(plannedKg + otherKg) !== format(pool.avgMonthlyKg);
+        for (const [label, value] of [['Total pool', withUnit(pool.totalKg, 'kg')],
+          [adjusted ? 'Forecast base use' : '3-month avg use', withUnit(adjusted ? plannedKg + otherKg : pool.avgMonthlyKg, 'kg/mo')],
+          ['Projected runout', monthText(projectedPoolMonth(pool)) || missing]]) {
           const item = node('span'); item.append(node('small', label), node('strong', value)); grid.append(item);
         }
         if (pool.status !== 'recorded') grid.append(node('span', pool.status === 'partial' ? 'Partial coverage · quantity estimate' : 'Projection unavailable', 'pool-coverage'));
@@ -936,17 +955,33 @@ export const roasteryLabPage = String.raw`<!doctype html>
         return details;
       }));
     }
-    function readDemandIncreases() {
+    function readDemandScenario() {
       try {
-        const saved = JSON.parse(localStorage.getItem(quarterlyDemandKey) || '{}');
-        return Object.fromEntries(Object.entries(saved || {}).filter(([key, value]) =>
-          /^\d{4}-Q[1-4]$/.test(key) && Number.isFinite(value) && value > 0 && value <= maxDemandIncrease));
-      } catch { return {}; }
+        const saved = JSON.parse(localStorage.getItem(demandScenarioKey) || '{}');
+        return {
+          enabled: saved?.enabled === true,
+          months: Object.fromEntries(Object.entries(saved?.months ?? {}).filter(([key]) =>
+            /^\d{4}-(0[1-9]|1[0-2])$/.test(key) && monthlyDemandChange(key, saved.months) !== 0)),
+          averages: Object.fromEntries(Object.entries(saved?.averages ?? {}).filter(([key, value]) =>
+            averageCoffeeNames.includes(key) && Number.isFinite(value) && value >= 0 && value <= maxAverageKg)),
+        };
+      } catch { return {enabled:false, months:{}, averages:{}}; }
+    }
+    function activeAverages() {
+      return demandScenario.enabled ? demandScenario.averages : {};
+    }
+    function readAverageInputs() {
+      return Object.fromEntries([...el('averageOverwrite').querySelectorAll('.average-input')]
+        .filter(input => Number.isFinite(input.valueAsNumber))
+        .map(input => [input.dataset.coffee, input.valueAsNumber]));
+    }
+    function changeLabel(value) {
+      return (value > 0 ? '+' : '') + percent(value);
     }
     function renderDemandYear() {
       const groups = coverageData?.groups ?? [];
       const forecastYears = groups.flatMap(group => group.columns.map(column => Number(projectedPoolMonth(column.runout)?.slice(0, 4))));
-      const years = [...new Set([...(coverageData?.years ?? []), ...forecastYears].filter(Number.isInteger))].sort((a, b) => a - b);
+      const years = [...new Set([...(coverageData?.years ?? []), ...forecastYears, coverageYear].filter(Number.isInteger))].sort((a, b) => a - b);
       if (!years.includes(coverageYear)) {
         coverageYear = years.includes(coverageData?.currentYear) ? coverageData.currentYear : years[0] ?? null;
         selectedDemandMonth = null;
@@ -960,46 +995,50 @@ export const roasteryLabPage = String.raw`<!doctype html>
       year.disabled = !years.length;
       year.value = coverageYear === null ? '' : String(coverageYear);
     }
-    function renderDemandControls(reset = false) {
-      const currentMonth = coverageData?.currentMonth;
-      const visible = Number.isInteger(coverageYear) && Boolean(currentMonth);
-      el('quarterlyDemand').hidden = !visible;
-      if (!visible) return;
-      const period = coverageYear + ':' + currentMonth;
-      if (!reset && displayedDemandYear === period) return;
-      displayedDemandYear = period;
-      let hasEditable = false;
-      for (const quarter of quarterNumbers) {
-        const input = el('demandQ' + quarter);
-        input.disabled = coverageYear + '-' + String(quarter * 3).padStart(2, '0') < currentMonth;
-        input.value = demandIncreases[coverageYear + '-Q' + quarter] ?? '';
-        hasEditable ||= !input.disabled;
+    function renderAverageControls(reset = false) {
+      el('averageOverwrite').hidden = !demandBaseline;
+      if (!demandBaseline) return;
+      for (const input of el('averageOverwrite').querySelectorAll('.average-input')) {
+        const name = input.dataset.coffee;
+        const kg = baselineAverages[name];
+        el('baseline' + name).textContent = Number.isFinite(kg) ? 'Cropster ' + withUnit(kg, 'kg/mo') : 'Cropster average unavailable';
+        if (reset || !averageInputsReady) input.value = demandScenario.averages[name] ?? '';
       }
-      el('applyDemand').disabled = !hasEditable;
-      el('resetDemand').disabled = !hasEditable;
-      el('demandStatus').textContent = hasEditable ? '' : 'Increases apply to current and future months.';
+      averageInputsReady = true;
+      el('useAverageOverwrite').checked = demandScenario.enabled;
     }
-    function renderMonthDemand() {
+    function renderMonthDemand(reset = false) {
       const month = selectedDemandMonth;
       const available = Boolean(month && demandBaseline);
       el('monthDemand').hidden = !available;
       el('monthDemandHint').hidden = available || !coverageData?.groups?.length;
       if (!available) return;
       const historical = month < coverageData.currentMonth;
-      const increase = historical ? 0 : quarterlyIncrease(month, demandIncreases);
+      const change = historical ? 0 : monthlyDemandChange(month, demandScenario.months);
+      const averages = historical ? {} : activeAverages();
+      const custom = Object.keys(averages).length > 0;
       el('monthDemandTitle').textContent = monthText(month) + ' · Roasted demand';
       el('monthDemandScenario').textContent = historical ? 'Baseline comparison for a past month' :
-        increase ? 'Quarterly increase of ' + percent(increase) : 'Current monthly average';
+        (custom ? 'Custom monthly averages' : 'Three-month Cropster averages') +
+          (change ? ' · ' + changeLabel(change) + ' this month' : '');
       const rows = demandBaseline.rows || [];
       el('monthDemandRows').replaceChildren(...rows.map(row => {
         const item = node('div');
-        const kg = Number.isFinite(row.monthlyKg) ? row.monthlyKg * (1 + increase / 100) : null;
+        const base = averages[row.name] ?? row.monthlyKg;
+        const kg = Number.isFinite(base) ? base * (1 + change / 100) : null;
         item.append(node('dt', row.name), node('dd', kg === null ? 'Unavailable' : withUnit(kg, 'kg')));
         return item;
       }));
       const months = (demandBaseline.months || []).map(monthText);
-      el('monthDemandSource').textContent = 'Estimated brown coffee for the full month, based on measured Cropster output' +
+      el('monthDemandSource').textContent = 'Cropster baseline uses measured roasted output' +
         (months.length === 3 ? ' from ' + months[0] + ' to ' + months[2] : '') + '.';
+      el('monthDemandForm').hidden = historical;
+      const input = el('monthDemandChange');
+      if (reset || input.dataset.month !== month) {
+        input.dataset.month = month;
+        input.value = change || '';
+        el('monthChangeStatus').textContent = '';
+      }
     }
     function selectDemandMonth(month) {
       selectedDemandMonth = month;
@@ -1011,24 +1050,23 @@ export const roasteryLabPage = String.raw`<!doctype html>
       heading.focus({ preventScroll:true });
       heading.scrollIntoView({ block:'nearest' });
     }
-    function saveDemandIncreases(reset = false) {
-      if (!Number.isInteger(coverageYear)) return;
-      for (const quarter of quarterNumbers) {
-        const input = el('demandQ' + quarter);
-        if (input.disabled) continue;
-        const key = coverageYear + '-Q' + quarter;
-        if (reset || !input.valueAsNumber) delete demandIncreases[key];
-        else demandIncreases[key] = input.valueAsNumber;
-      }
+    function updateDemandProjection(statusId, message, { resetAverage = false, resetMonth = false } = {}) {
       let saved = true;
-      try { localStorage.setItem(quarterlyDemandKey, JSON.stringify(demandIncreases)); } catch { saved = false; }
+      try { localStorage.setItem(demandScenarioKey, JSON.stringify(demandScenario)); } catch { saved = false; }
       renderDemandYear();
-      renderDemandControls(true);
+      renderAverageControls(resetAverage);
       renderCoverageCalendar();
-      renderMonthDemand();
+      renderMonthDemand(resetMonth);
       renderRunoutPools(coverageData?.runoutPools);
-      el('demandStatus').textContent = reset ? 'Restored the current average for this year.' :
-        saved ? 'Increases applied and saved in this browser.' : 'Increases applied for this visit.';
+      el(statusId).textContent = message + (saved ? '' : ' Saved for this visit only.');
+    }
+    function saveMonthChange(reset = false) {
+      const month = selectedDemandMonth;
+      if (!month || month < coverageData?.currentMonth) return;
+      const change = el('monthDemandChange').valueAsNumber;
+      if (reset || !change) delete demandScenario.months[month];
+      else demandScenario.months[month] = change;
+      updateDemandProjection('monthChangeStatus', reset ? 'Month reset.' : 'Month updated.', { resetMonth:true });
     }
     function renderCoverageCalendar() {
       const groups = (coverageData?.groups || []).filter(group => Array.isArray(group.columns) && group.columns.length);
@@ -1082,11 +1120,13 @@ export const roasteryLabPage = String.raw`<!doctype html>
         const monthButton = node('button', label, 'month-demand-button');
         monthButton.type = 'button';
         monthButton.dataset.demandMonth = month;
-        monthButton.setAttribute('aria-label', 'Show roasted demand for ' + monthText(month));
+        const change = month >= coverageData.currentMonth ? monthlyDemandChange(month, demandScenario.months) : 0;
+        monthButton.setAttribute('aria-label', 'Show roasted demand for ' + monthText(month) + (change ? ', ' + changeLabel(change) : ''));
         monthButton.setAttribute('aria-controls', 'monthDemand');
         monthButton.setAttribute('aria-pressed', String(selectedDemandMonth === month));
         monthButton.addEventListener('click', () => selectDemandMonth(month));
         header.append(monthButton);
+        if (change) header.append(node('small', changeLabel(change)));
         if (current) { header.append(node('small', 'Current')); header.setAttribute('aria-current', 'date'); }
         row.append(header);
         for (const group of groups) group.columns.forEach((column, columnIndex) => {
@@ -1136,10 +1176,11 @@ export const roasteryLabPage = String.raw`<!doctype html>
     function renderCoverage(coverage, consumption) {
       coverageData = coverage || {};
       const averageMonths = (coverageData.twoMonthAverageMonths || []).map(monthText).filter(Boolean);
-      el('coverageAverageNote').textContent = 'Pooled Cropster 2-month average: ' + (averageMonths.length === 2 ? averageMonths.join(' and ') : 'last two completed months') + ', in kg/month. Shared pool rates repeat across blends. Projected runout uses the 3-month average.';
+      el('coverageAverageNote').textContent = 'Pooled Cropster 2-month average: ' + (averageMonths.length === 2 ? averageMonths.join(' and ') : 'last two completed months') + ', in kg/month. Shared pool rates repeat across blends.';
       demandBaseline = consumption.roastedDemand ?? null;
+      baselineAverages = Object.fromEntries((demandBaseline?.rows ?? []).map(row => [row.name, row.monthlyKg]));
       renderDemandYear();
-      renderDemandControls();
+      renderAverageControls();
       renderCoverageCalendar();
       renderMonthDemand();
       el('coverageStatus').textContent = coverageData.status === 'unavailable' ? 'Contract plan unavailable. Missing coverage appears in grey.'
@@ -1532,7 +1573,8 @@ export const roasteryLabPage = String.raw`<!doctype html>
       coverageYear = null;
       selectedDemandMonth = null;
       demandBaseline = null;
-      displayedDemandYear = null;
+      baselineAverages = {};
+      averageInputsReady = false;
       el('monthDemandRows').replaceChildren();
       el('monthDemand').hidden = true;
       purchases = undefined;
@@ -1650,15 +1692,34 @@ export const roasteryLabPage = String.raw`<!doctype html>
       if (![...event.target.options].some(option => Number(option.value) === year)) return;
       coverageYear = year;
       selectedDemandMonth = null;
-      renderDemandControls();
       renderCoverageCalendar();
       renderMonthDemand();
     });
-    el('quarterlyDemand').addEventListener('submit', event => {
+    el('monthDemandForm').addEventListener('submit', event => {
       event.preventDefault();
-      saveDemandIncreases();
+      saveMonthChange();
     });
-    el('resetDemand').addEventListener('click', () => saveDemandIncreases(true));
+    el('resetMonthDemand').addEventListener('click', () => saveMonthChange(true));
+    el('averageOverwrite').addEventListener('submit', event => {
+      event.preventDefault();
+      demandScenario.averages = readAverageInputs();
+      demandScenario.enabled = Object.keys(demandScenario.averages).length > 0;
+      updateDemandProjection('averageStatus', demandScenario.enabled ? 'Custom averages applied.' : 'Using Cropster averages.');
+    });
+    el('useAverageOverwrite').addEventListener('change', event => {
+      if (event.target.checked) {
+        if (!el('averageOverwrite').reportValidity()) { event.target.checked = false; return; }
+        demandScenario.averages = readAverageInputs();
+      }
+      demandScenario.enabled = event.target.checked;
+      updateDemandProjection('averageStatus', !demandScenario.enabled ? 'Using Cropster averages.' :
+        Object.keys(demandScenario.averages).length ? 'Custom averages applied.' : 'Enter an average and select Apply averages.');
+    });
+    el('resetAverageOverwrite').addEventListener('click', () => {
+      demandScenario.averages = {};
+      demandScenario.enabled = false;
+      updateDemandProjection('averageStatus', 'Cropster averages restored.', { resetAverage:true });
+    });
     el('purchasePrevious').addEventListener('click', () => changePurchaseMonth(-1));
     el('purchaseNext').addEventListener('click', () => changePurchaseMonth(1));
     el('purchaseToday').addEventListener('click', () => {

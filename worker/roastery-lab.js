@@ -492,31 +492,57 @@ function roastedDemandBaseline(recipes = {}, loss = {}, period, today) {
   end.setUTCDate(0);
   const completePeriod = loss.from === period[0] + "-01" && loss.asOf === end.toISOString().slice(0, 10);
   const groupNames = new Map((recipes.runoutProfiles ?? []).map(profile => [profile.id, key(profile.name)]));
+  const nameCounts = new Map();
+  for (const name of groupNames.values()) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
   const measurements = new Map();
   for (const row of loss.rows ?? []) {
     const name = key(row.name);
-    measurements.set(name, measurements.has(name) ? null : knownQuantity(row.roastedKg));
+    measurements.set(name, measurements.has(name) ? null : row);
   }
 
   const assignments = new Map([...signatureNames, "Decaf"].map(name => {
     const recipe = (recipes.rows ?? []).find(row => row.signature === name);
     const ids = name === "Decaf" ? [recipes.decafProfileGroupId] : (recipe?.components ?? []).map(component => component.profileGroupId);
-    return [name, ids.map(id => groupNames.get(id))];
+    return [name, ids];
   }));
   const owners = new Map();
-  for (const groups of assignments.values()) {
-    for (const group of groups) owners.set(group, (owners.get(group) ?? 0) + 1);
+  for (const [name, groups] of assignments) {
+    for (const group of groups) owners.set(group, owners.has(group) ? null : name);
   }
-  return {
-    months: period,
-    rows: [...assignments].map(([name, groups]) => {
-      // Use measured group output once. A recipe total in the same report
-      // duplicates its components, and a shared group cannot be allocated.
-      const values = groups.map(group => owners.get(group) === 1 ? measurements.get(group) : null);
-      const known = completePeriod && values.length && values.every(Number.isFinite);
-      return { name, monthlyKg: known ? sum(values) / period.length : null };
-    }),
-  };
+  const observations = new Map([...groupNames].map(([id, name]) => [id,
+    completePeriod && nameCounts.get(name) === 1 ? measurements.get(name) : null]));
+  const rows = [...assignments].map(([name, groups]) => {
+    // Use each measured profile once. A blend total duplicates its component output.
+    const values = groups.map(group => owners.get(group) === name ? knownQuantity(observations.get(group)?.roastedKg) : null);
+    const known = values.length > 0 && values.every(Number.isFinite);
+    return { name, monthlyKg: known ? sum(values) / period.length : null };
+  });
+  return { demand: { months: period, rows }, owners, observations };
+}
+
+function forecastPoolShares(pool, { owners, observations }, monthlyPeriods) {
+  const observed = pool.projectionInputs?.monthlyKg;
+  if (!(observed > 0)) return [];
+  const profiles = pool.profileGroupIds.map(id => ({
+    name: owners.get(id),
+    weight: knownQuantity(observations.get(id)?.greenKg),
+  }));
+  const identities = new Set(profiles.map(profile => profile.name));
+  if (identities.size === 1 && profiles[0]?.name && pool.usedFor.every(name => name === profiles[0].name)) {
+    return [{ name: profiles[0].name, monthlyGreenKg: observed }];
+  }
+  const measured = sum(profiles.map(profile => profile.weight ?? 0)) / monthlyPeriods;
+  const allAttributed = profiles.every(profile => profile.name && profile.weight !== null) &&
+    pool.usedFor.every(name => identities.has(name));
+  if (!(measured > 0)) return [];
+  // Scale common pools by measured profile weights. Leave any unattributed
+  // share at its observed rate, and never allocate more than the pool consumed.
+  const factor = allAttributed ? observed / measured : Math.min(1, observed / measured);
+  const shares = new Map();
+  for (const { name, weight } of profiles) {
+    if (name && weight > 0) shares.set(name, (shares.get(name) ?? 0) + weight / monthlyPeriods * factor);
+  }
+  return [...shares].map(([name, monthlyGreenKg]) => ({ name, monthlyGreenKg }));
 }
 
 export function labReport(data = {}, today = sydneyDate()) {
@@ -541,6 +567,7 @@ export function labReport(data = {}, today = sydneyDate()) {
     return { complete: month?.complete === true, coffees };
   });
   const stockAsOf = data.inventory?.asOf ?? null;
+  const demand = roastedDemandBaseline(data.recipes, data.loss, period, today);
   const originNames = new Map([...stock].map(([id, coffee]) => [id, coffee.name]));
   for (const month of months) for (const coffee of month?.rows ?? []) {
     if (!originNames.has(key(coffee.name))) originNames.set(key(coffee.name), coffee.name);
@@ -587,8 +614,10 @@ export function labReport(data = {}, today = sydneyDate()) {
       stockTotalKg: data.inventory?.totalKg ?? (stockAsOf && stock.size > 0 ? round(sum([...stock.values()].map(coffee => coffee.kg))) : null),
       forecasts,
       origins,
-      runoutPools: buildRunoutPools(data, today),
-      roastedDemand: roastedDemandBaseline(data.recipes, data.loss, period, today),
+      runoutPools: buildRunoutPools(data, today).map(pool => ({
+        ...pool, forecastUse: forecastPoolShares(pool, demand, period.length),
+      })),
+      roastedDemand: demand.demand,
       decafProfileGroupId: data.recipes?.decafProfileGroupId ?? null,
       twoMonthAverageMonths: period.slice(-2),
       note: sumKg === null ? "Three completed Cropster months are needed for the average." :
