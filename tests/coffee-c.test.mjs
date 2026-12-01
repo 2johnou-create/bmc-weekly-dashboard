@@ -145,7 +145,17 @@ test('the verified front contract can be awaiting a trade, including on cache hi
     assert.equal(status.status,'awaiting-data');
   }
   assert.equal(calls.length,2);
-  for (const wrong of [{volume:1},{lastTime:quote.lastTime},{marketId:null}]) {
+  for (const wrong of [{volume:-1},{lastTime:quote.lastTime},{marketId:null}]) {
     assert.equal((await readCoffeeC({now,fetcher:fixture([{...empty,...wrong}]).fetcher})).status,'unavailable');
   }
+});
+
+test('when ICE omits the nearest contract’s last print, a verified next quote keeps its own contract and timestamp', async () => {
+  const nearest = {...quote,lastPrice:null,lastTime:null,volume:3};
+  const next = {...quote,marketId:54321,marketStrip:'Mar27'};
+  const result = await readCoffeeC({now,fetcher:fixture([nearest,next]).fetcher});
+  assert.equal(result.status,'delayed');
+  assert.equal(result.contract,'KCH27 · Mar 2027');
+  assert.equal(result.asOf,'2026-11-18T18:29:00.000Z');
+  assert.match(result.note,/no last trade for KCZ26/);
 });

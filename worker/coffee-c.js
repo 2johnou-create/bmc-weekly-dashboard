@@ -25,7 +25,7 @@ function dateValue(month, day, year) {
   return date;
 }
 
-function selectContract(csv, now) {
+function listedContracts(csv, now) {
   const [headers, ...rows] = parseCsv(csv);
   if (headers?.[0] !== "CONTRACT SYMBOL" || headers?.[2] !== "LTD" || !rows.length || rows.length > 60) throw new Error("Invalid exchange expiry list.");
   const today = newYorkDay.format(now);
@@ -36,7 +36,7 @@ function selectContract(csv, now) {
     return { strip, expires: dateValue(lastTrade[1], lastTrade[2], lastTrade[3]) };
   }).filter(row => row.expires >= today).sort((a, b) => a.expires.localeCompare(b.expires));
   if (!contracts.length || new Set(contracts.map(row => row.strip)).size !== contracts.length) throw new Error("Missing exchange front contract.");
-  return contracts[0].strip;
+  return contracts.map(contract => contract.strip);
 }
 
 function quoteTimestamp(value) {
@@ -56,9 +56,9 @@ function quoteResult(data, strip, now) {
   const year = strip.slice(3);
   const contract = `KC${monthCodes[strip.slice(0, 3)]}${year} · ${strip.slice(0, 3)} 20${year}`;
   const sourceUrl = `${SOURCE_URL}?marketId=${row.marketId}`;
-  if (row.lastPrice === null && row.lastTime === null && row.volume === 0) {
+  if (row.lastPrice === null && row.lastTime === null && Number.isSafeInteger(row.volume) && row.volume >= 0) {
     return { ...unavailable(), status:"awaiting-trade", contract, sourceUrl,
-      note:"ICE reports zero trading volume and has not published a last trade for this contract in the current session." };
+      note:"ICE has not published a last price and trade time for this contract in the current session." };
   }
   if (!Number.isFinite(row.lastPrice) || row.lastPrice <= 0 || row.lastPrice > 1_000_000) throw new Error("Invalid exchange quote.");
   const timestamp = quoteTimestamp(row.lastTime);
@@ -70,6 +70,18 @@ function quoteResult(data, strip, now) {
     change: null, changePercent: Number.isFinite(row.change) ? row.change : null,
     note: "ICE quote delayed at least 15 minutes. The front contract rolls after its New York last trading date. Market-open status is unavailable.",
   };
+}
+
+function selectQuote(data, [front, next], now) {
+  const nearest = quoteResult(data, front, now);
+  if (nearest.status !== "awaiting-trade" || !next || !data.some(row => row?.marketStrip === next)) return nearest;
+  try {
+    const alternate = quoteResult(data, next, now);
+    if (alternate.status === "delayed") {
+      return { ...alternate, note: `ICE published no last trade for ${nearest.contract}. Showing the next listed contract. ${alternate.note}` };
+    }
+  } catch { /* Keep the verified no-trade status if the alternate is malformed. */ }
+  return nearest;
 }
 
 async function readText(url, type, fetcher, signal, fresh) {
@@ -118,7 +130,7 @@ export async function readCoffeeC({ now = new Date(), fetcher = fetch, fresh = f
       readText(EXPIRY_URL, "text/csv", fetcher, signal, fresh),
     ]);
     if (quotes.status !== "fulfilled" || expiry.status !== "fulfilled") throw new Error("Exchange request failed.");
-    const value = quoteResult(JSON.parse(quotes.value), selectContract(expiry.value, now), now);
+    const value = selectQuote(JSON.parse(quotes.value), listedContracts(expiry.value, now), now);
     if (state.sequence === sequence) state.entry = { fetchedAt: now.getTime(), tradeDate: newYorkDay.format(now), value };
     return { ...value };
   } catch {

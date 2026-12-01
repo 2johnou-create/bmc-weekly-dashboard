@@ -48,7 +48,7 @@ async function collectFeeds(env, week, now, fetcher) {
   sources.push(stock ?? emptyFeed('stocktake', 'Stock Take inventory', 'failed', 'Stock Take could not be checked.'));
   sources.push({id:'online', label:'Online orders', asOf:online?.asOf ?? null,
     status:online?.status === 'live' ? 'updated' : online?.status === 'partial' ? 'partial' :
-      /No orders dated in this week yet/.test(online?.note ?? '') ? 'awaiting-data' : 'failed',
+      /No orders (?:dated in|file for) this week yet/.test(online?.note ?? '') ? 'awaiting-data' : 'failed',
     note:online?.note ?? 'Online orders could not be checked.'});
   return sources;
 }
