@@ -97,7 +97,7 @@ test("demand surges and custom averages change the gap but never the booked ship
 
 test("an open month window can cover a gap only under the early-release estimate", () => {
   const report = {...pool("decaf"), supply:{warehouseKg:100,undatedKg:0,arrivals:[
-    booking("Volcafe","a","Decaf",500,"Dec-2026"),
+    booking("IAC","a","Decaf",500,"Dec-2026"),
   ]}};
   const month = projectDatedSupply(report,{}, {}, {Liberty:250},"2026-12","2026-12")["2026-12"];
   assert.equal(month.firstGap,null);
@@ -105,6 +105,33 @@ test("an open month window can cover a gap only under the early-release estimate
   assert.equal(month.lateShortageKg,190);
   assert.equal(month.earlyClosingKg,300);
   assert.equal(month.lateClosingKg,490);
+});
+
+test("Cofi-Com releases at the start of its window and its unused balance carries forward into supplier drawdown", () => {
+  const report = {...pool("brazil"), supply:{warehouseKg:100,undatedKg:0,arrivals:[
+    booking("Volcafe","a","Brazil",300,"Dec-2026 to Jan-2027"),
+    booking("IAC","b","Brazil",620,"Jan-2027"),
+  ]}};
+  const months = projectDatedSupply(report,{}, {}, {Liberty:250},"2026-12","2027-02");
+  const december = months["2026-12"], january = months["2027-01"], february = months["2027-02"];
+  assert.equal(december.lateFirstGap,null);
+  assert.equal(december.lateArrivalKg,300);
+  assert.deepEqual(december.drawdown,[{supplier:null,kg:100},{supplier:"Cofi-Com",kg:200}]);
+  assert.equal(january.firstGap,null);
+  assert.equal(january.lateFirstGap,"2027-01-11");
+  assert.deepEqual(january.drawdown,[{supplier:"Cofi-Com",kg:100},{supplier:"IAC",kg:210}]);
+  assert.deepEqual(february.drawdown.map(row=>row.supplier),["IAC"]);
+});
+
+test("a future Cofi-Com window still leaves a booking gap before the start date", () => {
+  const report = {...pool("brazil"), supply:{warehouseKg:0,undatedKg:0,arrivals:[
+    booking("Cofi-Com","a","Brazil",620,"Jan-2027"),
+  ]}};
+  const months = projectDatedSupply(report,{}, {}, {Liberty:250},"2026-12","2027-01");
+  assert.equal(calendarSupplyState(months["2026-12"],null,false),"booking");
+  assert.deepEqual(months["2026-12"].drawdown,[]);
+  assert.equal(calendarSupplyState(months["2027-01"],null,false),"covered");
+  assert.deepEqual(months["2027-01"].drawdown,[{supplier:"Cofi-Com",kg:310}]);
 });
 
 function exportFixture(image = new Uint8Array([1,2,3])) {
@@ -143,7 +170,7 @@ test("supplier tables validate remaining kg and a changed image never reuses its
 
 test("the calendar flags booking gaps even on contracted lanes, and separates release risk and missing data", () => {
   const report = {...pool("decaf"), supply:{warehouseKg:100,undatedKg:0,arrivals:[
-    booking("Volcafe","a","Decaf",500,"Dec-2026"),
+    booking("IAC","a","Decaf",500,"Dec-2026"),
   ]}};
   const december = projectDatedSupply(report,{}, {}, {Liberty:250},"2026-12","2027-01");
   assert.equal(calendarSupplyState(december["2026-12"],"contracted",false),"release");

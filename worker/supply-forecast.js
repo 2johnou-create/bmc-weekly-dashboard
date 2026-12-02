@@ -124,17 +124,26 @@ export function projectDatedSupply(pool, monthChanges, averages, baseline, curre
   const dayFrom = stockDay + dayMs;
   const end = new Date(endMonth + "-01T00:00:00Z");
   end.setUTCMonth(end.getUTCMonth() + 1);
-  const scheduled = [new Map(), new Map()];
+  const earlyShipments = new Map(), lateShipments = new Map();
+  const firstUsableDay = date => Math.max(dayFrom, Date.parse(date + "T00:00:00Z"));
   for (const arrival of pool.supply.arrivals) {
-    [arrival.from, arrival.through].forEach((date, index) => {
-      const day = Math.max(dayFrom, Date.parse(date + "T00:00:00Z"));
-      if (Number.isFinite(day)) scheduled[index].set(day, (scheduled[index].get(day) ?? 0) + arrival.kg);
-    });
+    const cofiCom = /^(?:cofi[ -]?com|conficom|volcafe)$/i.test(arrival.supplier);
+    const earlyDay = firstUsableDay(arrival.from);
+    const lateDay = cofiCom ? earlyDay : firstUsableDay(arrival.through);
+    if (Number.isFinite(earlyDay)) {
+      if (!earlyShipments.has(earlyDay)) earlyShipments.set(earlyDay, []);
+      earlyShipments.get(earlyDay).push({ supplier: cofiCom ? "Cofi-Com" : arrival.supplier, kg: arrival.kg });
+    }
+    if (Number.isFinite(lateDay)) lateShipments.set(lateDay, (lateShipments.get(lateDay) ?? 0) + arrival.kg);
   }
   const balances = [pool.supply.warehouseKg, pool.supply.warehouseKg];
+  // Draw down warehouse stock first, then released coffee in availability
+  // order. A balance can serve several months after its window closes.
+  const available = [{ supplier:null, kg:pool.supply.warehouseKg }];
+  let availableIndex = 0;
   const { plannedKg, otherKg } = poolDemandRates(pool, averages, baseline);
   const monthly = {};
-  let month = "", rate = 0, period;
+  let month = "", rate = 0, period, sources;
   for (let at = dayFrom; at < end.getTime(); at += dayMs) {
     const date = new Date(at), label = date.toISOString().slice(0, 10), key = label.slice(0, 7);
     if (key !== month) {
@@ -143,9 +152,30 @@ export function projectDatedSupply(pool, monthChanges, averages, baseline, curre
       const expected = month >= currentMonth ? plannedKg * (1 + monthlyDemandChange(month, monthChanges) / 100) + otherKg : pool.projectionInputs.monthlyKg;
       rate = expected / days;
       period = monthly[key] = { demandKg:0, shortageKg:0, lateShortageKg:0, firstGap:null, lateFirstGap:null, earlyOpeningKg:balances[0],
-        earlyClosingKg:0, lateClosingKg:0, earlyArrivalKg:0, lateArrivalKg:0 };
+        earlyClosingKg:0, lateClosingKg:0, earlyArrivalKg:0, lateArrivalKg:0, drawdown:[] };
+      sources = new Map();
     }
-    const earlyArrival = scheduled[0].get(at) ?? 0, lateArrival = scheduled[1].get(at) ?? 0;
+    const shipments = earlyShipments.get(at) ?? [];
+    available.push(...shipments);
+    const earlyArrival = shipments.reduce((sum, shipment) => sum + shipment.kg, 0);
+    const lateArrival = lateShipments.get(at) ?? 0;
+    let toUse = rate;
+    while (toUse > 1e-6 && availableIndex < available.length) {
+      const stock = available[availableIndex];
+      const used = Math.min(toUse, stock.kg);
+      if (used > 0) {
+        let row = sources.get(stock.supplier);
+        if (!row) {
+          row = { supplier:stock.supplier, kg:0 };
+          sources.set(stock.supplier, row);
+          period.drawdown.push(row);
+        }
+        row.kg += used;
+        stock.kg -= used;
+        toUse -= used;
+      }
+      if (stock.kg <= 1e-6) availableIndex++;
+    }
     const early = balances[0] + earlyArrival - rate, late = balances[1] + lateArrival - rate;
     balances[0] = period.earlyClosingKg = Math.max(0, early);
     balances[1] = period.lateClosingKg = Math.max(0, late);

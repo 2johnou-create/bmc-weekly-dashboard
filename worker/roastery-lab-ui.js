@@ -155,6 +155,8 @@ export const roasteryLabPage = String.raw`<!doctype html>
     .coverage-matrix tbody th,.coverage-matrix td { padding:0; }
     .coverage-cell { display:grid; align-content:center; gap:.05rem; width:100%; min-height:2.75rem; padding:.35rem .5rem; border:0; background:transparent; color:inherit; text-align:left; font:inherit; font-weight:650; }
     .coverage-booking .coverage-cell { font-weight:780; }
+    .coverage-suppliers { display:flex; flex-wrap:wrap; gap:.2rem; margin-top:.15rem; }
+    .coverage-supplier { padding:.05rem .3rem; border:1px solid rgb(40 52 45 / .25); border-radius:.24rem; background:rgb(255 255 255 / .55); color:#303d35; font-size:.75rem; font-weight:700; line-height:1.3; overflow-wrap:anywhere; }
     .coverage-cell:hover,.month-demand-button:hover { background:rgb(32 38 36 / .07); }
     .coverage-cell[aria-pressed="true"],.month-demand-button[aria-pressed="true"] { box-shadow:inset 0 0 0 2px currentColor; }
     .coverage-cell:focus-visible,.month-demand-button:focus-visible { outline-offset:-3px; }
@@ -356,7 +358,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
           <div class="card-body">
             <section aria-labelledby="coverageTitle">
               <div class="coverage-controls"><h2 id="coverageTitle">Green coffee booking calendar</h2><label for="coverageYear">Year <select id="coverageYear" disabled></select></label></div>
-              <p class="note" id="monthDemandHint" hidden>Select a month for roasted demand or an origin cell for shipment details.</p>
+              <p class="note" id="monthDemandHint" hidden>Supplier badges show which coffee the forecast uses each month. Select a month for roasted demand or a cell for details.</p>
               <div class="coverage-legend">
                 <span><i class="coverage-key coverage-booking" aria-hidden="true"></i>Book coffee</span>
                 <span><i class="coverage-key coverage-release" aria-hidden="true"></i>Check release</span>
@@ -414,7 +416,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
               </details>
               <details class="calendar-disclosure">
                 <summary>Forecast sources</summary>
-                <p class="note">The forecast uses Cropster stock and demand. Coffee becomes available from its shipment start date, and any unused balance carries forward. Book coffee means there is a shortfall even at the earliest release. Check release means a later release could cause a shortfall. A dash means there is no forecast.</p>
+                <p class="note">The forecast uses Cropster stock first, then contracts in order of availability. Cofi-Com is available from the start of its window. Any unused balance carries forward. Red means there is a shortfall. Amber means a later release could cause a shortfall.</p>
                 <p id="bookingSourceStatus" class="note"></p>
                 <p id="coverageAverageNote" class="coverage-average-note"></p>
                 <p id="coverageStatus" class="note" hidden></p>
@@ -958,7 +960,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
     }
     function shipmentList(windows, asOf) {
       const list = node('ul', undefined, 'location-list');
-      for (const item of windows) list.append(node('li', [item.supplier, item.grade, withUnit(item.kg, 'kg'),
+      for (const item of windows) list.append(node('li', [item.supplier === 'Volcafe' ? 'Cofi-Com' : item.supplier, item.grade, withUnit(item.kg, 'kg'),
         item.from === item.through ? dateText(item.from) : dateText(item.from) + ' to ' + dateText(item.through),
         item.through < asOf ? 'Carry-over balance' : null].filter(Boolean).join(' · ')));
       return list;
@@ -1174,7 +1176,10 @@ export const roasteryLabPage = String.raw`<!doctype html>
       const period = supplyForecasts.get(column.runout?.poolId)?.[month];
       const state = calendarSupplyState(period, plan?.state, month < coverageData.currentMonth);
       const action = state === 'booking' || state === 'release' ? supplyAction(column.runout, period) : null;
-      return { plan, period, state, action };
+      const drawdown = month < coverageData.currentMonth ? [] : period?.drawdown ?? [];
+      const suppliers = drawdown.filter(item => item.supplier && item.supplier !== 'Cropster').map(item => item.supplier);
+      if (!suppliers.length && drawdown.some(item => item.supplier === null)) suppliers.push('Stock');
+      return { plan, period, state, action, drawdown, suppliers };
     }
     function renderCoverageSelection() {
       const panel = el('coverageSelection');
@@ -1188,7 +1193,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
         body.replaceChildren();
         return;
       }
-      const { plan, period, state, action } = coverageCellData(column, month);
+      const { plan, period, state, action, drawdown } = coverageCellData(column, month);
       panel.className = 'demand-detail calendar-selection coverage-' + state;
       el('coverageSelectionTitle').textContent = monthText(month) + ' · ' + group.name + ' · ' + originLabel(column);
       const messages = {
@@ -1219,6 +1224,14 @@ export const roasteryLabPage = String.raw`<!doctype html>
           quantities.append(item);
         }
         body.append(quantities);
+        if (drawdown.length) {
+          const suppliers = node('ul', undefined, 'location-list');
+          for (const item of drawdown) {
+            const name = item.supplier === 'Cropster' ? 'Supplier unrecorded' : item.supplier || 'Warehouse stock';
+            suppliers.append(node('li', name + ' · ' + withUnit(item.kg, 'kg')));
+          }
+          body.append(node('div', 'Forecast use by supplier', 'shipment-label'), suppliers);
+        }
       }
       if (month >= coverageData.currentMonth) {
         const pool = column.runout;
@@ -1305,7 +1318,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
         row.append(header);
         let needsBooking = false;
         for (const group of groups) group.columns.forEach((column, columnIndex) => {
-          const { state, action } = coverageCellData(column, month);
+          const { state, action, suppliers } = coverageCellData(column, month);
           const text = coverageLabels[state];
           const td = node('td', undefined, 'coverage-' + state + (columnIndex === group.columns.length - 1 ? ' group-end' : ''));
           const button = node('button', text, 'coverage-cell');
@@ -1316,8 +1329,14 @@ export const roasteryLabPage = String.raw`<!doctype html>
           button.setAttribute('aria-pressed', String(key === selectedCoverageCell?.key));
           const shortage = state === 'booking' ? shortageWeight(action.kg) : '';
           const announcement = state === 'past' ? 'Past month' : state === 'unknown' ? 'Forecast unavailable' : text;
-          button.setAttribute('aria-label', [monthText(month), group.name, originLabel(column), announcement, shortage].filter(Boolean).join(' · '));
+          button.setAttribute('aria-label', [monthText(month), group.name, originLabel(column), announcement, shortage, ...suppliers].filter(Boolean).join(' · '));
           if (shortage) { button.append(node('small', shortage)); needsBooking = true; }
+          if (suppliers.length) {
+            const badges = node('span', undefined, 'coverage-suppliers');
+            badges.setAttribute('aria-hidden', 'true');
+            for (const supplier of suppliers) badges.append(node('span', supplier, 'coverage-supplier'));
+            button.append(badges);
+          }
           button.addEventListener('click', () => {
             selectedCoverageCell = { key, columnId:column.id, month };
             selectedDemandMonth = null;
