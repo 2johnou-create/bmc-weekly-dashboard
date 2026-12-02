@@ -414,7 +414,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
               </details>
               <details class="calendar-disclosure">
                 <summary>Forecast sources</summary>
-                <p class="note">The forecast uses Cropster stock and demand. Book coffee means there is a shortfall even at the earliest recorded shipment date. Check release means a later shipment could cause a shortfall. A dash means the forecast has no estimate for that month and origin.</p>
+                <p class="note">The forecast uses Cropster stock and demand. Coffee becomes available from its shipment start date, and any unused balance carries forward. Book coffee means there is a shortfall even at the earliest release. Check release means a later release could cause a shortfall. A dash means there is no forecast.</p>
                 <p id="bookingSourceStatus" class="note"></p>
                 <p id="coverageAverageNote" class="coverage-average-note"></p>
                 <p id="coverageStatus" class="note" hidden></p>
@@ -956,10 +956,11 @@ export const roasteryLabPage = String.raw`<!doctype html>
       for (const location of Array.isArray(locations) ? locations : []) list.append(node('li', location.name + ' · ' + withUnit(location.kg, 'kg')));
       return list;
     }
-    function shipmentList(windows) {
+    function shipmentList(windows, asOf) {
       const list = node('ul', undefined, 'location-list');
       for (const item of windows) list.append(node('li', [item.supplier, item.grade, withUnit(item.kg, 'kg'),
-        item.from === item.through ? dateText(item.from) : dateText(item.from) + ' to ' + dateText(item.through)].join(' · ')));
+        item.from === item.through ? dateText(item.from) : dateText(item.from) + ' to ' + dateText(item.through),
+        item.through < asOf ? 'Carry-over balance' : null].filter(Boolean).join(' · ')));
       return list;
     }
     function poolInputDetails(pool, { lotsOpen = false } = {}) {
@@ -981,7 +982,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
       }
       root.append(inputs);
       const windows = pool.supply?.arrivals ?? [];
-      if (windows.length) root.append(node('p', 'Recorded shipment windows', 'note'), shipmentList(windows));
+      if (windows.length) root.append(node('p', 'Recorded shipment windows', 'note'), shipmentList(windows, pool.asOf));
       if (!pool.supply && pool.note) root.append(node('p', pool.note, 'note'));
       if (pool.profileNames?.length) root.append(node('p', 'Profile groups · ' + pool.profileNames.join(' · '), 'note'));
       if (pool.profileGroupIds?.length) root.append(node('p', 'Profile-group IDs · ' + pool.profileGroupIds.join(', '), 'note'));
@@ -1209,8 +1210,9 @@ export const roasteryLabPage = String.raw`<!doctype html>
       if (period && month >= coverageData.currentMonth) {
         const quantities = node('dl', undefined, 'runout-inputs');
         for (const [label, kg] of [
+          ['Opening stock', period.earlyOpeningKg],
           [month === coverageData.currentMonth ? 'Green use remaining' : 'Forecast green use', period.demandKg],
-          ['Month-end stock · earliest release', period.earlyClosingKg],
+          ['Stock carried into next month', period.earlyClosingKg],
         ]) {
           const item = node('div');
           item.append(node('dt', label), node('dd', withUnit(kg, 'kg')));
@@ -1219,12 +1221,16 @@ export const roasteryLabPage = String.raw`<!doctype html>
         body.append(quantities);
       }
       if (month >= coverageData.currentMonth) {
-        const shipments = column.runout?.supply?.arrivals ?? [];
+        const pool = column.runout;
+        const shipments = pool?.supply?.arrivals ?? [];
         const windows = shipments.filter(item => item.from.slice(0, 7) <= month && month <= item.through.slice(0, 7));
+        const carryOver = month === coverageData.currentMonth ? shipments.filter(item => item.through < pool.asOf &&
+          item.through.slice(0, 7) < month) : [];
         const next = shipments.find(item => item.from.slice(0, 7) > month);
-        if (windows.length) body.append(node('div', 'Shipment windows', 'shipment-label'), shipmentList(windows));
-        if (next) body.append(node('div', 'Next shipment window', 'shipment-label'), shipmentList([next]));
-        if (!windows.length && !next) body.append(node('p', 'No upcoming shipment dates are recorded for this origin.', 'note'));
+        if (carryOver.length) body.append(node('div', 'Available from earlier contracts', 'shipment-label'), shipmentList(carryOver, pool.asOf));
+        if (windows.length) body.append(node('div', 'Shipment windows', 'shipment-label'), shipmentList(windows, pool.asOf));
+        if (next) body.append(node('div', 'Next shipment window', 'shipment-label'), shipmentList([next], pool.asOf));
+        if (!carryOver.length && !windows.length && !next) body.append(node('p', 'No upcoming shipment dates are recorded for this origin.', 'note'));
       }
       if (plan?.text || plan?.sourceCell) {
         const details = node('details', undefined, 'calendar-disclosure');

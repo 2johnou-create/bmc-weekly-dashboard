@@ -364,7 +364,8 @@ export function mergeGreenCoverage(consumption = {}, prices = {}, contracts = {}
   const laneOrigins = new Map();
   const laneProfileGroups = new Map();
   const poolsByProfile = new Map(), ambiguousProfiles = new Set();
-  const runoutPools = addDatedSupply(Array.isArray(consumption.runoutPools) ? consumption.runoutPools : [], contracts.supplierShipments);
+  const runoutPools = addDatedSupply(Array.isArray(consumption.runoutPools) ? consumption.runoutPools : [],
+    contracts.supplierShipments, [...observed].filter(([name]) => !duplicateOrigins.has(name)).map(([, origin]) => origin));
   for (const pool of runoutPools) {
     for (const profileId of Array.isArray(pool?.profileGroupIds) ? pool.profileGroupIds : []) {
       if (poolsByProfile.has(profileId)) ambiguousProfiles.add(profileId);

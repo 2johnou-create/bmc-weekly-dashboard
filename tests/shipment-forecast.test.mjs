@@ -26,10 +26,48 @@ test("future supplier kilos are capped by matching Cropster balances, kept out o
     booking("IAC","b","Brazil Bom Dia",350,"Aug-2026 to Nov-2026"),
   ]})[0];
   assert.equal(report.supply.warehouseKg,60);
-  assert.equal(report.supply.undatedKg,390);
+  assert.equal(report.supply.undatedKg,90);
   assert.deepEqual(report.supply.arrivals.map(({kg,from,through})=>({kg,from,through})),[
+    {kg:300,from:"2026-08-01",through:"2026-11-30"},
     {kg:880,from:"2027-06-01",through:"2027-12-31"},
   ]);
+});
+
+test("a dated replacement in Cropster covers the uniquely linked pool from its supplier window", () => {
+  const crop = pool("shared-brazil", lot("Brazil Agueda",["Marrickville",50]), lot("Brazil Bom Dia",["IAC",300]));
+  const replacement = lot("Brazil Agueda (JUN-27)",["IAC",1200],["Marrickville",30]);
+  const decaf = lot("Brazil Santos Decaf (JUN-27)",["COFICOM",100]);
+  const plan = {records:[
+    booking("IAC","replacement","Brazil Agueda SC 16",1300,"Jun-2027 to Dec-2027"),
+    booking("IAC","other","Brazil Agueda SC 16",900,"Feb-2027"),
+    booking("Volcafe","unrelated","Brazil Santos 15/16 FC",100,"Jun-2027"),
+  ]};
+  const [report] = addDatedSupply([crop], plan, [replacement, decaf]);
+  assert.equal(report.supply.warehouseKg,50);
+  assert.deepEqual(report.supply.arrivals.map(({id,kg,from,through})=>({id,kg,from,through})),[
+    {id:"replacement",kg:1200,from:"2027-06-01",through:"2027-12-31"},
+  ]);
+  const months = projectDatedSupply(report,{}, {}, {Liberty:250},"2026-12","2027-07");
+  assert.equal(months["2027-05"].earlyArrivalKg,0);
+  assert.equal(months["2027-06"].earlyArrivalKg,1200);
+  assert.equal(months["2027-07"].earlyOpeningKg,months["2027-06"].earlyClosingKg);
+  assert.equal(months["2027-07"].earlyArrivalKg,0);
+  assert.equal(months["2027-07"].firstGap,null);
+});
+
+test("a confirmed balance outlives the written window and a dated lot cannot cover days before it opens", () => {
+  const crop = pool("brazil", lot("Brazil Bom Dia",["IAC",350]));
+  const [report] = addDatedSupply([crop],{records:[
+    booking("IAC","carry","Brazil Bom Dia",350,"Sep-2026 to Nov-2026"),
+  ]});
+  report.supply.arrivals.push(booking("IAC","later","Brazil Bom Dia",620,"2027-01-15"));
+  const projection = projectDatedSupply(report,{}, {}, {Liberty:250},"2026-12","2027-03");
+  assert.equal(projection["2026-12"].earlyClosingKg,50);
+  assert.equal(projection["2026-12"].lateClosingKg,50);
+  assert.equal(projection["2027-01"].firstGap,"2027-01-06");
+  assert.equal(projection["2027-02"].earlyOpeningKg,450);
+  assert.equal(projection["2027-02"].firstGap,null);
+  assert.ok(Math.abs(projection["2027-03"].earlyOpeningKg - 140) < 1e-8);
 });
 
 test("identical grade keys in separate lot pools cannot duplicate supplier volume", () => {

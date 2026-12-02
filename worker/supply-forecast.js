@@ -14,6 +14,7 @@ const families = [
 ];
 const identity = value => {
   const label = value.toLowerCase().replace(/[^a-z0-9 -]/g, " ");
+  if (/\b(?:br|brazil|brasil)\b.*\bdecaf\b/.test(label)) return null;
   return families.find(([, pattern]) => pattern.test(label))?.[0];
 };
 const supplierAt = location => {
@@ -24,11 +25,13 @@ const supplierAt = location => {
 const companyWarehouse = location => /^(?:marrickville|roastery|black market coffee|bmc)(?:\s|$)/i.test(location);
 const dateInLot = name => shipmentWindow(name.match(/\(([^()]+)\)\s*$/)?.[1]);
 
-export function addDatedSupply(pools, shipmentPlan) {
+export function addDatedSupply(pools, shipmentPlan, origins = []) {
   const records = shipmentPlan?.records ?? [];
   const linked = new Map();
+  const linkedNames = new Set();
   for (const pool of pools) {
     for (const lot of pool.lotRows) {
+      linkedNames.add(lot.name.toLowerCase());
       const family = identity(lot.name);
       if (!family) continue;
       const owners = linked.get(family) ?? new Set();
@@ -36,6 +39,18 @@ export function addDatedSupply(pools, shipmentPlan) {
       linked.set(family, owners);
     }
   }
+  // Dated replacement lots can be received against a signed supplier contract
+  // before anyone adds them to the current roast profiles.
+  const replacements = origins.flatMap(origin => {
+    const family = identity(origin.name), window = dateInLot(origin.name);
+    if (!window || linked.get(family)?.size !== 1 || linkedNames.has(origin.name.toLowerCase())) return [];
+    return (origin.locations ?? []).flatMap(location => {
+      const supplier = supplierAt(location.name);
+      return supplier && location.kg > 0 ? [{
+        supplier, family, kg: location.kg, window, replacement: true,
+      }] : [];
+    });
+  });
   return pools.map(pool => {
     if (!pool.asOf || !Number.isFinite(pool.totalKg) || !(pool.projectionInputs?.monthlyKg > 0)) return pool;
     let warehouseKg = 0, undatedKg = 0;
@@ -52,8 +67,10 @@ export function addDatedSupply(pools, shipmentPlan) {
       const family = identity(row.grade);
       if (!family || linked.get(family)?.size !== 1 || !linked.get(family).has(pool.poolId)) continue;
       const positions = supplierPositions.filter(position => position.supplier === row.supplier && position.family === family);
-      const matching = positions.filter(position => !position.window ||
-        position.window.from <= row.through && row.from <= position.window.through);
+      const sameWindow = position => position.window.from <= row.through && row.from <= position.window.through;
+      const matching = [...positions.filter(position => position.window && sameWindow(position)),
+        ...replacements.filter(position => position.supplier === row.supplier && position.family === family && sameWindow(position)),
+        ...positions.filter(position => !position.window)];
       let pendingKg = row.kg;
       for (const position of matching) {
         if (!(position.kg > 0 && pendingKg > 0)) continue;
@@ -61,12 +78,13 @@ export function addDatedSupply(pools, shipmentPlan) {
         position.kg -= kg;
         pendingKg -= kg;
         const from = position.window && position.window.from > row.from ? position.window.from : row.from;
-        if (row.through >= pool.asOf) arrivals.push({ ...row, kg, from, source: "Supplier contract" });
-        else undatedKg += kg;
+        // The current balance is still on hand at the supplier. Its written
+        // shipment window controls the start of availability, not expiry.
+        arrivals.push({ ...row, kg, from, source: position.replacement ? "Supplier contract and dated Cropster replacement" : "Supplier contract" });
       }
       // A workbook-only lot is only added when its identity is already linked
       // and Cropster has no dated supplier position for it or matching receipt.
-      if (!positions.length && !pool.lotRows.some(lot => identity(lot.name) === family && lot.locations.some(location => location.kg > 0))
+      if (!positions.length && !matching.length && !pool.lotRows.some(lot => identity(lot.name) === family && lot.locations.some(location => location.kg > 0))
         && row.through >= pool.asOf) arrivals.push({ ...row, source: "Supplier contract" });
     }
     for (const position of supplierPositions) {
@@ -75,14 +93,14 @@ export function addDatedSupply(pools, shipmentPlan) {
       // already-matched contract cannot reappear through its residual balance.
       const exists = records.some(row => row.supplier === position.supplier && identity(row.grade) === position.family &&
         position.window?.from <= row.through && row.from <= position.window?.through);
-      if (position.window?.through >= pool.asOf && !exists) arrivals.push({
+      if (position.window && !exists) arrivals.push({
         ...position.window, kg:position.kg, grade:position.name, supplier:position.supplier ?? position.location, source:"Cropster lot window",
       });
       else undatedKg += position.kg;
     }
     for (const booking of pool.additionalBookings ?? []) {
       if (!(booking.kg > 0) || knownIds.has(booking.id)) continue;
-      if (booking.date && booking.date >= pool.asOf) arrivals.push({
+      if (booking.date) arrivals.push({
         id:booking.id, supplier:"Cropster", grade:booking.lotId, kg:booking.kg, from:booking.date, through:booking.date, source:"Recorded availability date",
       });
       else undatedKg += booking.kg;
@@ -124,7 +142,7 @@ export function projectDatedSupply(pool, monthChanges, averages, baseline, curre
       const days = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
       const expected = month >= currentMonth ? plannedKg * (1 + monthlyDemandChange(month, monthChanges) / 100) + otherKg : pool.projectionInputs.monthlyKg;
       rate = expected / days;
-      period = monthly[key] = { demandKg:0, shortageKg:0, lateShortageKg:0, firstGap:null, lateFirstGap:null,
+      period = monthly[key] = { demandKg:0, shortageKg:0, lateShortageKg:0, firstGap:null, lateFirstGap:null, earlyOpeningKg:balances[0],
         earlyClosingKg:0, lateClosingKg:0, earlyArrivalKg:0, lateArrivalKg:0 };
     }
     const earlyArrival = scheduled[0].get(at) ?? 0, lateArrival = scheduled[1].get(at) ?? 0;
