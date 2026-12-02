@@ -3,6 +3,7 @@ import test from "node:test";
 import { zipSync, strToU8 } from "../vendor/fflate.mjs";
 import { readSupplierContracts, shipmentWindow } from "../worker/supplier-contracts.js";
 import { addDatedSupply, calendarSupplyState, projectDatedSupply } from "../worker/supply-forecast.js";
+import { labReport, mergeGreenCoverage } from "../worker/roastery-lab.js";
 
 const lot = (name, ...locations) => ({name, locations:locations.map(([name, kg]) => ({name, kg}))});
 const pool = (poolId, ...lots) => ({poolId, lotRows:lots, totalKg:1000, profileNames:["Test profile"], asOf:"2026-12-01",
@@ -132,6 +133,42 @@ test("a future Cofi-Com window still leaves a booking gap before the start date"
   assert.deepEqual(months["2026-12"].drawdown,[]);
   assert.equal(calendarSupplyState(months["2027-01"],null,false),"covered");
   assert.deepEqual(months["2027-01"].drawdown,[{supplier:"Cofi-Com",kg:310}]);
+});
+
+test("OH draws from PNG Organic from the switch date while retaining measured OH demand and supplier windows", () => {
+  const today = "2026-12-02";
+  const months = ["2026-09","2026-10","2026-11"];
+  const peru = {lotId:"peru",name:"Peru Organic",location:"Marrickville",kg:500};
+  const january = {lotId:"PG-0160",name:"PNG Korofeigu Organic B (JUN-27)",location:"IAC",kg:950};
+  const july = {lotId:"png-july",name:"PNG Korofeigu Organic B (JUL-DEC27)",location:"IAC",kg:400};
+  const data = {
+    inventory:{asOf:today,allLocationsComplete:true,rows:[peru,january,{...january,location:"Marrickville",kg:100},july]},
+    recipes:{
+      rows:[{name:"OH Peru",signature:"OH",components:[{name:"OH Peru",coffee:peru.name,profileGroupId:"oh",percent:100}]}],
+      runoutProfiles:[{id:"oh",name:"OH Peru",linksComplete:true,lotIds:[peru.lotId]}],
+    },
+    use:{months:months.map(month=>({month,complete:true,rows:[{name:peru.name,lotId:peru.lotId,kg:100}]}))},
+    loss:{from:"2026-09-01",asOf:"2026-11-30",rows:[{name:"OH Peru",greenKg:360,roastedKg:300,batches:10}]},
+  };
+  const report = labReport(data,today);
+  const plan = {columns:[{id:"H",origin:"Peru",cells:[]}],supplierShipments:{records:[
+    booking("IAC","2000692","PNG Korofeigu Organic B",950,"Jan-2027 to Jun-2027"),
+  ]}};
+  const coverage = mergeGreenCoverage(report.consumption,report.prices,plan,today);
+  const oh = coverage.groups.find(group=>group.name==="OH").columns[0];
+  assert.equal(oh.label,"PNG Organic");
+  assert.equal(oh.runout.avgMonthlyKg,120);
+  assert.equal(oh.runout.supply.warehouseKg,100);
+  assert.deepEqual(oh.runout.supply.arrivals.map(({kg,from})=>({kg,from})),[
+    {kg:950,from:"2027-01-01"},
+    {kg:400,from:"2027-07-01"},
+  ]);
+  const forecast = projectDatedSupply(oh.runout,{}, {}, {OH:100},"2026-12","2027-08");
+  assert.equal(forecast["2026-12"].earlyArrivalKg,0);
+  assert.equal(forecast["2027-01"].earlyArrivalKg,950);
+  assert.equal(forecast["2027-06"].earlyArrivalKg,0);
+  assert.equal(forecast["2027-07"].earlyArrivalKg,400);
+  assert.equal(forecast["2027-08"].firstGap,null);
 });
 
 function exportFixture(image = new Uint8Array([1,2,3])) {

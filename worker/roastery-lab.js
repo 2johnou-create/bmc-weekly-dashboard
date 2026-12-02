@@ -430,7 +430,7 @@ export function mergeGreenCoverage(consumption = {}, prices = {}, contracts = {}
       const runout = lanePools.get(id) ?? null;
       return {
         id, sourceColumn,
-        label: coverageText(source?.origin, 160) || "Origin unavailable",
+        label: runout?.forecastCoffee || coverageText(source?.origin, 160) || "Origin unavailable",
         rateLabel: coverageText(source?.rateLabel, 256),
         coffee: origin?.name ?? null,
         twoMonthAverageKg: knownQuantity(runout?.twoMonthAverageKg),
@@ -550,6 +550,35 @@ function forecastPoolShares(pool, { owners, observations }, monthlyPeriods) {
   return [...shares].map(([name, monthlyGreenKg]) => ({ name, monthlyGreenKg }));
 }
 
+function usePngForOh(data, pools, demand, today) {
+  if (today < "2026-12-02") return pools;
+  const components = data.recipes?.rows?.find(row => row.signature === "OH")?.components;
+  if (components?.length !== 1 || components[0].percent !== 100) return pools;
+  const profileId = components[0].profileGroupId;
+  const profile = data.recipes.runoutProfiles?.find(row => row.id === profileId);
+  const original = pools.find(pool => pool.profileGroupIds.length === 1 && pool.profileGroupIds[0] === profileId);
+  if (!profile?.linksComplete || !original) return pools;
+
+  // OH switched to PNG Organic even though its Cropster profile still carries
+  // the Peru name. Keep measured OH demand and use the new eligible supply.
+  const claimedLotIds = new Set(pools.filter(pool => pool !== original).flatMap(pool => pool.lotRows.map(lot => lot.lotId)));
+  const lotIds = [...new Set((data.inventory?.rows ?? [])
+    .filter(row => row.lotId && !claimedLotIds.has(row.lotId) && /^PNG Korofeigu Organic\b/i.test(row.name))
+    .map(row => row.lotId))];
+  const forecast = buildRunoutPools({
+    ...data, recipes:{ ...data.recipes, runoutProfiles:[{ ...profile, lotIds }] },
+  }, today)[0];
+  const greenKg = knownQuantity(demand.observations.get(profileId)?.greenKg);
+  const monthlyKg = greenKg === null ? original.avgMonthlyKg : greenKg / demand.demand.months.length;
+  const projectionInputs = Number.isFinite(forecast.totalKg) && Number.isFinite(monthlyKg)
+    ? { quantityKg:forecast.totalKg, monthlyKg } : undefined;
+  return pools.map(pool => pool === original ? {
+    ...forecast, forecastCoffee:"PNG Organic", projectionInputs,
+    avgMonthlyKg:monthlyKg, twoMonthAverageKg:original.twoMonthAverageKg, depletionMonth:null,
+    note:"OH forecast uses PNG Korofeigu Organic from 2 December 2026 and recent OH production for demand. The matched PNG balances are allocated to OH in this forecast.",
+  } : pool);
+}
+
 export function labReport(data = {}, today = sydneyDate()) {
   const stock = groupStock(data.inventory);
   const prices = priceReport(stock, data.recipes, data.loss, today);
@@ -619,7 +648,7 @@ export function labReport(data = {}, today = sydneyDate()) {
       stockTotalKg: data.inventory?.totalKg ?? (stockAsOf && stock.size > 0 ? round(sum([...stock.values()].map(coffee => coffee.kg))) : null),
       forecasts,
       origins,
-      runoutPools: buildRunoutPools(data, today).map(pool => ({
+      runoutPools: usePngForOh(data, buildRunoutPools(data, today), demand, today).map(pool => ({
         ...pool, forecastUse: forecastPoolShares(pool, demand, period.length),
       })),
       roastedDemand: demand.demand,

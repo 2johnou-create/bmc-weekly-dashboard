@@ -58,7 +58,7 @@ export function addDatedSupply(pools, shipmentPlan, origins = []) {
     for (const lot of pool.lotRows) for (const location of lot.locations) {
       if (companyWarehouse(location.name)) warehouseKg += location.kg;
       else if (location.kg > 0) supplierPositions.push({ supplier: supplierAt(location.name), family: identity(lot.name),
-        kg:location.kg, window:dateInLot(lot.name), name:lot.name, location:location.name });
+        kg:location.kg, window:dateInLot(lot.name), name:lot.name, lotId:lot.lotId, location:location.name });
     }
 
     const arrivals = [];
@@ -77,7 +77,9 @@ export function addDatedSupply(pools, shipmentPlan, origins = []) {
         const kg = Math.min(position.kg, pendingKg);
         position.kg -= kg;
         pendingKg -= kg;
-        const from = position.window && position.window.from > row.from ? position.window.from : row.from;
+        // PG-0160's "JUN-27" suffix is the end of this verified IAC contract.
+        const verifiedPngWindow = position.lotId === "PG-0160" && row.supplier === "IAC" && row.id === "2000692";
+        const from = !verifiedPngWindow && position.window && position.window.from > row.from ? position.window.from : row.from;
         // The current balance is still on hand at the supplier. Its written
         // shipment window controls the start of availability, not expiry.
         arrivals.push({ ...row, kg, from, source: position.replacement ? "Supplier contract and dated Cropster replacement" : "Supplier contract" });

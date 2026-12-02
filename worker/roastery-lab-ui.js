@@ -947,7 +947,8 @@ export const roasteryLabPage = String.raw`<!doctype html>
         return [...new Set([first, booking].filter(Boolean))].map(action => ({ pool, ...action }));
       }).sort((a, b) => a.date.localeCompare(b.date));
       el('bookingGapRows').replaceChildren(...entries.map(({ pool, label, date, kg }) =>
-        makeTableRow(pool.profileNames.join(' / '), dateText(date), label, shortageWeight(kg))));
+        makeTableRow(pool.forecastCoffee ? pool.usedFor.join(' / ') + ' · ' + pool.forecastCoffee : pool.profileNames.join(' / '),
+          dateText(date), label, shortageWeight(kg))));
       el('bookingGapTable').parentElement.hidden = !entries.length;
       el('bookingGapMessage').hidden = Boolean(entries.length);
       el('bookingGapMessage').textContent = [...supplyForecasts.values()].some(Boolean)
@@ -1023,7 +1024,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
         details.open = open.has(pool.poolId);
         const summary = node('summary');
         const grid = node('span', undefined, 'pool-summary');
-        const names = [...(pool.usedFor || []), ...(pool.profileNames || [])].filter(Boolean).join(' · ');
+        const names = [...(pool.usedFor || []), ...(pool.forecastCoffee ? [pool.forecastCoffee] : pool.profileNames || [])].filter(Boolean).join(' · ');
         grid.append(node('strong', names || 'Profile lot pool'));
         const {plannedKg, otherKg} = poolDemandRates(pool, activeAverages(), baselineAverages);
         const adjusted = Number.isFinite(plannedKg) && Number.isFinite(pool.avgMonthlyKg) &&
