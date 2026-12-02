@@ -2,7 +2,7 @@ import { HttpError } from "./auth.js";
 import { addDays, mondayOf, sydneyDate, validDate } from "./metrics.js";
 import { readLabSettings } from "./roastery-lab-settings.js";
 import { buildRunoutPools } from "./profile-runout.js";
-import { addDatedSupply } from "./supply-forecast.js";
+import { addDatedSupply, listBeislerSidamo } from "./supply-forecast.js";
 
 const signatureNames = ["Liberty", "Rhythm", "OH"];
 const parts = ["inventory", "recipes", "use", "loss"];
@@ -550,6 +550,19 @@ function forecastPoolShares(pool, { owners, observations }, monthlyPeriods) {
   return [...shares].map(([name, monthlyGreenKg]) => ({ name, monthlyGreenKg }));
 }
 
+function includeLibertySidamo(data, today) {
+  const { lotId, profileGroupId, openedOn } = listBeislerSidamo;
+  const profiles = data.recipes?.runoutProfiles;
+  if (today < openedOn || !profiles?.length || !data.inventory?.rows?.some(row => row.lotId === lotId) ||
+    profiles.some(profile => profile.lotIds?.includes(lotId))) return data;
+  // The plan uses this contracted Sidamo for Liberty Ethiopia. Assign it by
+  // Cropster ID until the same lot is linked in Cropster itself.
+  return { ...data, recipes:{ ...data.recipes, runoutProfiles:profiles.map(profile =>
+    profile.id === profileGroupId && profile.linksComplete
+      ? { ...profile, lotIds:[...profile.lotIds, lotId] } : profile),
+  } };
+}
+
 function usePngForOh(data, pools, demand, today) {
   if (today < "2026-12-02") return pools;
   const components = data.recipes?.rows?.find(row => row.signature === "OH")?.components;
@@ -648,7 +661,7 @@ export function labReport(data = {}, today = sydneyDate()) {
       stockTotalKg: data.inventory?.totalKg ?? (stockAsOf && stock.size > 0 ? round(sum([...stock.values()].map(coffee => coffee.kg))) : null),
       forecasts,
       origins,
-      runoutPools: usePngForOh(data, buildRunoutPools(data, today), demand, today).map(pool => ({
+      runoutPools: usePngForOh(data, buildRunoutPools(includeLibertySidamo(data, today), today), demand, today).map(pool => ({
         ...pool, forecastUse: forecastPoolShares(pool, demand, period.length),
       })),
       roastedDemand: demand.demand,

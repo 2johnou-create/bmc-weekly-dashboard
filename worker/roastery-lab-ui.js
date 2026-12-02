@@ -962,8 +962,8 @@ export const roasteryLabPage = String.raw`<!doctype html>
     function shipmentList(windows, asOf) {
       const list = node('ul', undefined, 'location-list');
       for (const item of windows) list.append(node('li', [item.supplier === 'Volcafe' ? 'Cofi-Com' : item.supplier, item.grade, withUnit(item.kg, 'kg'),
-        item.from === item.through ? dateText(item.from) : dateText(item.from) + ' to ' + dateText(item.through),
-        item.through < asOf ? 'Carry-over balance' : null].filter(Boolean).join(' · ')));
+        item.releasePending ? 'Release date to confirm' : item.from === item.through ? dateText(item.from) : dateText(item.from) + ' to ' + dateText(item.through),
+        !item.releasePending && item.through < asOf ? 'Carry-over balance' : null].filter(Boolean).join(' · ')));
       return list;
     }
     function poolInputDetails(pool, { lotsOpen = false } = {}) {
@@ -1237,8 +1237,9 @@ export const roasteryLabPage = String.raw`<!doctype html>
       if (month >= coverageData.currentMonth) {
         const pool = column.runout;
         const shipments = pool?.supply?.arrivals ?? [];
-        const windows = shipments.filter(item => item.from.slice(0, 7) <= month && month <= item.through.slice(0, 7));
-        const carryOver = month === coverageData.currentMonth ? shipments.filter(item => item.through < pool.asOf &&
+        const windows = shipments.filter(item => item.from.slice(0, 7) <= month &&
+          (month <= item.through.slice(0, 7) || item.releasePending && drawdown.some(use => use.supplier === item.supplier)));
+        const carryOver = month === coverageData.currentMonth ? shipments.filter(item => !item.releasePending && item.through < pool.asOf &&
           item.through.slice(0, 7) < month) : [];
         const next = shipments.find(item => item.from.slice(0, 7) > month);
         if (carryOver.length) body.append(node('div', 'Available from earlier contracts', 'shipment-label'), shipmentList(carryOver, pool.asOf));

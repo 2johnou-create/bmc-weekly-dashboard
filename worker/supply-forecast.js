@@ -1,6 +1,13 @@
 import { monthlyDemandChange, poolDemandRates } from "./demand-forecast.js";
 import { shipmentWindow } from "./supplier-contracts.js";
 
+export const listBeislerSidamo = {
+  lotId: "PG-0165",
+  profileGroupId: "7Kk0",
+  openedOn: "2026-12-02",
+  supplier: "List & Beisler",
+};
+
 const families = [
   ["bolaven", /laos.*bolaven/], ["tad-fane", /laos.*tad fane/],
   ["bom-dia", /bra(?:zil|sil).*bom dia/], ["agueda", /bra(?:zil|sil).*agueda/],
@@ -20,6 +27,7 @@ const identity = value => {
 const supplierAt = location => {
   if (/^(?:cofi[ -]?com|volcafe)(?:\s|$)/i.test(location)) return "Volcafe";
   if (/^iac(?:\s|$)/i.test(location)) return "IAC";
+  if (/^list(?:\s*&\s*|[ -])beisler(?:\s|$)/i.test(location)) return listBeislerSidamo.supplier;
   return null;
 };
 const companyWarehouse = location => /^(?:marrickville|roastery|black market coffee|bmc)(?:\s|$)/i.test(location);
@@ -53,11 +61,13 @@ export function addDatedSupply(pools, shipmentPlan, origins = []) {
   });
   return pools.map(pool => {
     if (!pool.asOf || !Number.isFinite(pool.totalKg) || !(pool.projectionInputs?.monthlyKg > 0)) return pool;
-    let warehouseKg = 0, undatedKg = 0;
+    let warehouseKg = 0, listBeislerWarehouseKg = 0, undatedKg = 0;
     const supplierPositions = [];
     for (const lot of pool.lotRows) for (const location of lot.locations) {
-      if (companyWarehouse(location.name)) warehouseKg += location.kg;
-      else if (location.kg > 0) supplierPositions.push({ supplier: supplierAt(location.name), family: identity(lot.name),
+      if (companyWarehouse(location.name)) {
+        warehouseKg += location.kg;
+        if (lot.lotId === listBeislerSidamo.lotId) listBeislerWarehouseKg += location.kg;
+      } else if (location.kg > 0) supplierPositions.push({ supplier: supplierAt(location.name), family: identity(lot.name),
         kg:location.kg, window:dateInLot(lot.name), name:lot.name, lotId:lot.lotId, location:location.name });
     }
 
@@ -98,6 +108,12 @@ export function addDatedSupply(pools, shipmentPlan, origins = []) {
       if (position.window && !exists) arrivals.push({
         ...position.window, kg:position.kg, grade:position.name, supplier:position.supplier ?? position.location, source:"Cropster lot window",
       });
+      else if (position.lotId === listBeislerSidamo.lotId && position.supplier === listBeislerSidamo.supplier) {
+        // The first recorded draw opened this contract. The rest is secured
+        // at the supplier and still needs a call-off date.
+        arrivals.push({ from:listBeislerSidamo.openedOn, through:listBeislerSidamo.openedOn, kg:position.kg,
+          grade:position.name, supplier:position.supplier, source:"Cropster supplier balance", releasePending:true });
+      }
       else undatedKg += position.kg;
     }
     for (const booking of pool.additionalBookings ?? []) {
@@ -113,7 +129,10 @@ export function addDatedSupply(pools, shipmentPlan, origins = []) {
       const previous = combined.get(key);
       combined.set(key, previous ? { ...previous, kg: previous.kg + arrival.kg } : arrival);
     }
-    return { ...pool, supply: { warehouseKg, undatedKg, arrivals:[...combined.values()].sort((a, b) => a.from.localeCompare(b.from)) } };
+    const warehouseLots = listBeislerWarehouseKg > 0
+      ? [{ supplier:null, kg:warehouseKg - listBeislerWarehouseKg }, { supplier:listBeislerSidamo.supplier, kg:listBeislerWarehouseKg }] : null;
+    return { ...pool, supply: { warehouseKg, undatedKg, arrivals:[...combined.values()].sort((a, b) => a.from.localeCompare(b.from)),
+      ...(warehouseLots ? { warehouseLots } : {}) } };
   });
 }
 
@@ -136,12 +155,12 @@ export function projectDatedSupply(pool, monthChanges, averages, baseline, curre
       if (!earlyShipments.has(earlyDay)) earlyShipments.set(earlyDay, []);
       earlyShipments.get(earlyDay).push({ supplier: cofiCom ? "Cofi-Com" : arrival.supplier, kg: arrival.kg });
     }
-    if (Number.isFinite(lateDay)) lateShipments.set(lateDay, (lateShipments.get(lateDay) ?? 0) + arrival.kg);
+    if (!arrival.releasePending && Number.isFinite(lateDay)) lateShipments.set(lateDay, (lateShipments.get(lateDay) ?? 0) + arrival.kg);
   }
   const balances = [pool.supply.warehouseKg, pool.supply.warehouseKg];
   // Draw down warehouse stock first, then released coffee in availability
   // order. A balance can serve several months after its window closes.
-  const available = [{ supplier:null, kg:pool.supply.warehouseKg }];
+  const available = pool.supply.warehouseLots?.map(lot => ({ ...lot })) ?? [{ supplier:null, kg:pool.supply.warehouseKg }];
   let availableIndex = 0;
   const { plannedKg, otherKg } = poolDemandRates(pool, averages, baseline);
   const monthly = {};

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { zipSync, strToU8 } from "../vendor/fflate.mjs";
 import { readSupplierContracts, shipmentWindow } from "../worker/supplier-contracts.js";
-import { addDatedSupply, calendarSupplyState, projectDatedSupply } from "../worker/supply-forecast.js";
+import { addDatedSupply, calendarSupplyState, listBeislerSidamo, projectDatedSupply } from "../worker/supply-forecast.js";
 import { labReport, mergeGreenCoverage } from "../worker/roastery-lab.js";
 
 const lot = (name, ...locations) => ({name, locations:locations.map(([name, kg]) => ({name, kg}))});
@@ -133,6 +133,49 @@ test("a future Cofi-Com window still leaves a booking gap before the start date"
   assert.deepEqual(months["2026-12"].drawdown,[]);
   assert.equal(calendarSupplyState(months["2027-01"],null,false),"covered");
   assert.deepEqual(months["2027-01"].drawdown,[{supplier:"Cofi-Com",kg:310}]);
+});
+
+test("Liberty uses the live Sidamo lot balances once, before and after linking or transferring stock", () => {
+  const today = "2026-12-02";
+  const current = {lotId:"sidamo-current",name:"Ethiopian Sidamo",location:"Marrickville",kg:100};
+  const booked = {lotId:listBeislerSidamo.lotId,name:"ET Sidamo LB Stock"};
+  const profileId = listBeislerSidamo.profileGroupId;
+  const data = {
+    inventory:{asOf:today,allLocationsComplete:true,rows:[
+      current,{...booked,location:"Marrickville",kg:250},{...booked,location:"List-Beisler",kg:500},
+    ]},
+    recipes:{
+      rows:[{name:"Liberty",signature:"Liberty",components:[
+        {name:"Liberty Ethiopia",coffee:current.name,profileGroupId:profileId,percent:100},
+      ]}],
+      runoutProfiles:[{id:profileId,name:"Liberty Ethiopia",linksComplete:true,lotIds:[current.lotId]}],
+    },
+    use:{months:["2026-09","2026-10","2026-11"].map(month=>({month,complete:true,rows:[{...current,kg:300}]}))},
+  };
+  function getPool() {
+    const report = labReport(data,today);
+    const coverage = mergeGreenCoverage(report.consumption,report.prices,{},today);
+    return coverage.groups[0].columns[0].runout;
+  }
+  const before = getPool();
+  assert.equal(before.totalKg,850);
+  assert.equal(before.supply.warehouseKg,350);
+  assert.deepEqual(before.supply.arrivals.map(({supplier,kg,releasePending})=>({supplier,kg,releasePending})),[
+    {supplier:"List & Beisler",kg:500,releasePending:true},
+  ]);
+  const forecast = projectDatedSupply(before,{}, {}, {},"2026-12","2027-02");
+  assert.equal(calendarSupplyState(forecast["2026-12"]),"covered");
+  assert.equal(calendarSupplyState(forecast["2027-01"]),"release");
+  assert.ok(forecast["2026-12"].drawdown.some(row=>row.supplier==="List & Beisler" && row.kg>0));
+
+  data.recipes.runoutProfiles[0].lotIds.push(booked.lotId);
+  assert.deepEqual(getPool().supply,before.supply);
+  data.inventory.rows[1].kg += 200;
+  data.inventory.rows[2].kg -= 200;
+  const after = getPool();
+  assert.equal(after.totalKg,850);
+  assert.equal(after.supply.warehouseKg,550);
+  assert.equal(after.supply.arrivals[0].kg,300);
 });
 
 test("OH draws from PNG Organic from the switch date while retaining measured OH demand and supplier windows", () => {
