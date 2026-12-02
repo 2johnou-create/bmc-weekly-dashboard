@@ -1,4 +1,5 @@
-import { adjustedRunoutMonth, maxAverageKg, maxDemandIncrease, monthlyDemandChange, poolDemandRates } from "./demand-forecast.js";
+import { maxAverageKg, maxDemandIncrease, monthlyDemandChange, poolDemandRates } from "./demand-forecast.js";
+import { projectDatedSupply } from "./supply-forecast.js";
 
 export const roasteryLabPage = String.raw`<!doctype html>
 <html lang="en-AU">
@@ -366,7 +367,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
             </section>
             <section aria-labelledby="coverageTitle">
               <div class="coverage-controls"><h2 id="coverageTitle">Green coffee contract calendar</h2><label for="coverageYear">Year <select id="coverageYear" disabled></select></label></div>
-              <div class="coverage-legend"><span><i class="coverage-key contracted" aria-hidden="true"></i>✓ Contracted</span><span><i class="coverage-key gap" aria-hidden="true"></i>Gap · uncontracted</span><span><i class="coverage-key unknown" aria-hidden="true"></i>? Unknown</span><span><i class="coverage-key stock-runout-key" aria-hidden="true"></i>Projected runout</span></div>
+              <div class="coverage-legend"><span><i class="coverage-key contracted" aria-hidden="true"></i>✓ Contract plan</span><span><i class="coverage-key gap" aria-hidden="true"></i>Plan gap</span><span><i class="coverage-key unknown" aria-hidden="true"></i>? Unknown</span><span><i class="coverage-key stock-runout-key" aria-hidden="true"></i>Forecast action</span></div>
               <p id="coverageAverageNote" class="coverage-average-note"></p>
               <p id="coverageStatus" class="note" hidden></p>
               <form id="averageOverwrite" hidden>
@@ -381,6 +382,18 @@ export const roasteryLabPage = String.raw`<!doctype html>
                   <p id="averageStatus" class="note" role="status"></p>
                 </fieldset>
               </form>
+              <section id="bookingGaps" aria-labelledby="bookingGapsTitle" class="demand-detail" hidden>
+                <h3 id="bookingGapsTitle">Booking gaps</h3>
+                <p class="note">Starts from Cropster warehouse stock. Early and late estimates use the first and last day of each fixed supplier window. Confirm release and transit time with the supplier.</p>
+                <p id="bookingSourceStatus" class="note"></p>
+                <p id="bookingGapMessage" class="note" hidden></p>
+                <div class="coverage-scroll" tabindex="0" role="region" aria-label="Booking gap priorities">
+                  <table class="table" id="bookingGapTable">
+                    <thead><tr><th scope="col">Coffee</th><th scope="col">Need by</th><th scope="col">Action</th><th scope="col">Green short that month</th></tr></thead>
+                    <tbody id="bookingGapRows"></tbody>
+                  </table>
+                </div>
+              </section>
               <p class="note" id="monthDemandHint" hidden>Select a month to see roasted demand and adjust its forecast.</p>
               <section id="monthDemand" class="demand-detail" aria-labelledby="monthDemandTitle" hidden>
                 <h3 id="monthDemandTitle" tabindex="-1"></h3>
@@ -409,7 +422,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
               <a id="coverageLink" class="cropster-link" target="_blank" rel="noopener noreferrer" hidden>Open contract plan</a>
             </section>
             <section aria-labelledby="runoutPoolsTitle">
-              <h2 id="runoutPoolsTitle">Projected runout by lot pool</h2>
+              <h2 id="runoutPoolsTitle">Stock and shipments by lot pool</h2>
               <p class="note">Each shared pool appears once. Quantity estimates use linked lots across all warehouses and additional linked contract quantities, with coverage notes in the details.</p>
               <p id="runoutPoolsEmpty" class="note" hidden>Verified profile lot-pool inputs are unavailable.</p>
               <div id="runoutPools" class="runout-pools"></div>
@@ -556,7 +569,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
     const maxAverageKg = ${maxAverageKg};
     ${monthlyDemandChange.toString()}
     ${poolDemandRates.toString()}
-    ${adjustedRunoutMonth.toString()}
+    ${projectDatedSupply.toString()}
     const uiBuildId = '__BMC_UI_BUILD_ID__';
     const el = id => document.getElementById(id);
     const numbers = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 2 });
@@ -581,6 +594,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
     let priceVersion;
     let consumptionVersion;
     let coverageData = null, coverageYear = null;
+    let supplyForecasts = new Map();
     let selectedDemandMonth = null, demandBaseline = null, baselineAverages = {}, averageInputsReady = false;
     const averageCoffeeNames = [...blendNames, 'Decaf'];
     const demandScenarioKey = 'bmc-lab-monthly-demand-v1';
@@ -866,17 +880,55 @@ export const roasteryLabPage = String.raw`<!doctype html>
       locations.append(node('summary', row.name), list);
       return locations;
     }
-    function projectedPoolMonth(pool) {
-      return pool && ['recorded', 'partial'].includes(pool.status) && Number.isFinite(pool.totalKg) && pool.totalKg >= 0
-        && Number.isFinite(pool.avgMonthlyKg) && pool.avgMonthlyKg > 0 && /^\d{4}-(0[1-9]|1[0-2])$/.test(pool.depletionMonth || '')
-        ? adjustedRunoutMonth(pool, coverageData?.currentMonth, demandScenario.months, activeAverages(), baselineAverages) : null;
+    function supplyAction(pool, period) {
+      if (!period?.lateFirstGap && !period?.firstGap) return null;
+      if (!period.firstGap) return { label:'Confirm release', date:period.lateFirstGap, kg:period.lateShortageKg };
+      const later = pool.supply.arrivals.some(item => item.from > period.firstGap);
+      return { label:later ? 'Bridge stock' : 'New booking', date:period.firstGap, kg:period.shortageKg };
+    }
+    function nextPoolAction(pool) {
+      const months = supplyForecasts.get(pool?.poolId);
+      return Object.entries(months || {}).filter(([month]) => month >= coverageData.currentMonth)
+        .map(([, period]) => supplyAction(pool, period)).find(Boolean) ?? null;
+    }
+    function refreshSupplyForecasts() {
+      const pools = coverageData?.runoutPools ?? [];
+      supplyForecasts = new Map(pools.map(pool => [pool.poolId, projectDatedSupply(
+        pool, demandScenario.months, activeAverages(), baselineAverages, coverageData.currentMonth, coverageData.forecastEndMonth)]));
+      const sources = coverageData?.supplierSources ?? [];
+      const sourceNotes = sources.map(item => {
+        const asOf = dateText(item.asOf);
+        if (item.status === 'image-needs-review') return item.name + ' image changed · review required';
+        if (item.status === 'unavailable') return item.name + ' shipment rows unavailable';
+        const note = item.name + (asOf ? ' ' + asOf : '');
+        if (item.unreconciledKg) return note + ' · ' + withUnit(item.unreconciledKg, 'kg') + ' outside reconciled image rows';
+        return note + (item.skipped ? ' · ' + item.skipped + ' unverified rows excluded' : '');
+      });
+      if (sourceNotes.length) sourceNotes.push('Transit time and undated supplier balances require confirmation.');
+      el('bookingSourceStatus').textContent = sourceNotes.join(' · ') || 'Supplier records unavailable. Check release dates before booking.';
+      el('bookingGaps').hidden = !coverageData?.groups?.length;
+      const columns = coverageData?.groups?.flatMap(group => group.columns) ?? [];
+      const unique = [...new Map(columns.filter(column => column.runout).map(column => [column.runout.poolId, column.runout])).values()];
+      const entries = unique.flatMap(pool => {
+        const periods = Object.entries(supplyForecasts.get(pool.poolId) ?? {}).filter(([month]) => month >= coverageData.currentMonth);
+        const actions = periods.map(([, period]) => supplyAction(pool, period)).filter(Boolean);
+        const first = actions[0];
+        const booking = actions.find(item => item.label === 'New booking');
+        return [...new Set([first, booking].filter(Boolean))].map(action => ({ pool, ...action }));
+      }).sort((a, b) => a.date.localeCompare(b.date));
+      el('bookingGapRows').replaceChildren(...entries.map(({ pool, label, date, kg }) =>
+        makeTableRow(pool.profileNames.join(' / '), dateText(date), label, withUnit(Math.ceil(kg), 'kg'))));
+      el('bookingGapTable').hidden = !entries.length;
+      el('bookingGapMessage').hidden = Boolean(entries.length);
+      el('bookingGapMessage').textContent = [...supplyForecasts.values()].some(Boolean)
+        ? 'No shortages found in the covered forecast months.' : 'Verified linked stock and consumption are needed for this forecast.';
     }
     function poolLocations(locations) {
       const list = node('ul', undefined, 'location-list');
       for (const location of Array.isArray(locations) ? locations : []) list.append(node('li', location.name + ' · ' + withUnit(location.kg, 'kg')));
       return list;
     }
-    function poolInputDetails(pool, { lotsOpen = false } = {}) {
+    function poolInputDetails(pool, { lotsOpen = false, month = null } = {}) {
       const root = node('div');
       if (!pool) { root.append(node('p', 'A verified profile-group lot pool is needed for this projection.', 'note')); return root; }
       root.append(node('p', pool.status === 'partial' ? 'Partial coverage · quantity estimate'
@@ -884,17 +936,33 @@ export const roasteryLabPage = String.raw`<!doctype html>
       const inputs = node('dl', undefined, 'runout-inputs');
       for (const [label, value] of [
         ['Total pooled quantity', withUnit(pool.totalKg, 'kg')],
-        ['Inventory · all warehouses', withUnit(pool.inventoryKg, 'kg')],
-        ['Additional contract quantity', withUnit(pool.additionalContractKg, 'kg')],
+        ['On-hand warehouse stock', withUnit(pool.supply?.warehouseKg, 'kg')],
+        ['Supplier stock to confirm', withUnit(pool.supply?.undatedKg, 'kg')],
         ['3-month average use', withUnit(pool.avgMonthlyKg, 'kg/month')],
         ['2-month average use', withUnit(pool.twoMonthAverageKg, 'kg/month')],
         ['Linked lots', Number.isInteger(pool.lotCount) && pool.lotCount >= 0 ? numbers.format(pool.lotCount) : missing],
-        ['Projected runout', monthText(projectedPoolMonth(pool)) || missing],
+        ['First forecast action', dateText(nextPoolAction(pool)?.date) || missing],
       ]) {
         const item = node('div'); item.append(node('dt', label), node('dd', value)); inputs.append(item);
       }
-      root.append(inputs, node('p', 'Runout starts from three months of pooled green use. Monthly changes and custom averages adjust the green use attributed to the four coffees. Unallocated use keeps its observed rate.', 'note'));
-      if (pool.note) root.append(node('p', pool.note, 'note'));
+      root.append(inputs);
+      const period = supplyForecasts.get(pool.poolId)?.[month];
+      if (period) {
+        const action = supplyAction(pool, period);
+        root.append(node('p', 'Green use ' + withUnit(period.demandKg, 'kg') +
+          ' · Month-end stock ' + withUnit(period.earlyClosingKg, 'kg') + ' on earliest release / ' + withUnit(period.lateClosingKg, 'kg') + ' on latest release.', 'note'));
+        if (period.earlyArrivalKg || period.lateArrivalKg) root.append(node('p', 'Incoming ' +
+          withUnit(period.earlyArrivalKg, 'kg') + ' on earliest release / ' + withUnit(period.lateArrivalKg, 'kg') + ' on latest release.', 'note'));
+        if (action) root.append(node('p', action.label + ' by ' + dateText(action.date) + ' · ' + withUnit(Math.ceil(action.kg), 'kg') + ' short this month.', 'note warning'));
+      }
+      const windows = (pool.supply?.arrivals ?? []).filter(item => !month || item.from.slice(0,7) <= month && month <= item.through.slice(0,7));
+      if (windows.length) {
+        const list = node('ul', undefined, 'location-list');
+        for (const item of windows) list.append(node('li', [item.supplier, item.grade, withUnit(item.kg, 'kg'),
+          item.from === item.through ? dateText(item.from) : dateText(item.from) + ' to ' + dateText(item.through), item.source].join(' · ')));
+        root.append(node('p', 'Booked or recorded shipment windows', 'note'), list);
+      }
+      if (!pool.supply && pool.note) root.append(node('p', pool.note, 'note'));
       if (pool.profileNames?.length) root.append(node('p', 'Profile groups · ' + pool.profileNames.join(' · '), 'note'));
       if (pool.profileGroupIds?.length) root.append(node('p', 'Profile-group IDs · ' + pool.profileGroupIds.join(', '), 'note'));
       const inputDateOnly = typeof pool.asOf === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(pool.asOf);
@@ -939,7 +1007,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
           format(plannedKg + otherKg) !== format(pool.avgMonthlyKg);
         for (const [label, value] of [['Total pool', withUnit(pool.totalKg, 'kg')],
           [adjusted ? 'Forecast base use' : '3-month avg use', withUnit(adjusted ? plannedKg + otherKg : pool.avgMonthlyKg, 'kg/mo')],
-          ['Projected runout', monthText(projectedPoolMonth(pool)) || missing]]) {
+          ['First forecast action', dateText(nextPoolAction(pool)?.date) || missing]]) {
           const item = node('span'); item.append(node('small', label), node('strong', value)); grid.append(item);
         }
         if (pool.status !== 'recorded') grid.append(node('span', pool.status === 'partial' ? 'Partial coverage · quantity estimate' : 'Projection unavailable', 'pool-coverage'));
@@ -980,8 +1048,12 @@ export const roasteryLabPage = String.raw`<!doctype html>
     }
     function renderDemandYear() {
       const groups = coverageData?.groups ?? [];
-      const forecastYears = groups.flatMap(group => group.columns.map(column => Number(projectedPoolMonth(column.runout)?.slice(0, 4))));
-      const years = [...new Set([...(coverageData?.years ?? []), ...forecastYears, coverageYear].filter(Number.isInteger))].sort((a, b) => a - b);
+      const forecastYears = groups.flatMap(group => group.columns.map(column => Number(nextPoolAction(column.runout)?.date.slice(0, 4))));
+      const through = Number(coverageData?.forecastEndMonth?.slice(0,4));
+      const from = coverageData?.currentYear;
+      const horizon = Number.isInteger(from) && through >= from && through < from + 4
+        ? Array.from({length:through-from+1}, (_, index) => from+index) : [];
+      const years = [...new Set([...(coverageData?.years ?? []), ...forecastYears, ...horizon, coverageYear].filter(Number.isInteger))].sort((a, b) => a - b);
       if (!years.includes(coverageYear)) {
         coverageYear = years.includes(coverageData?.currentYear) ? coverageData.currentYear : years[0] ?? null;
         selectedDemandMonth = null;
@@ -1053,6 +1125,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
     function updateDemandProjection(statusId, message, { resetAverage = false, resetMonth = false } = {}) {
       let saved = true;
       try { localStorage.setItem(demandScenarioKey, JSON.stringify(demandScenario)); } catch { saved = false; }
+      refreshSupplyForecasts();
       renderDemandYear();
       renderAverageControls(resetAverage);
       renderCoverageCalendar();
@@ -1099,13 +1172,13 @@ export const roasteryLabPage = String.raw`<!doctype html>
           const shortLabel = fullLabel.replace(/\s*\([^)]*\)/g, '').trim() || fullLabel;
           const origin = node('th', shortLabel, last ? 'group-end' : '');
           origin.scope = 'col';
-          const runoutMonth = projectedPoolMonth(column.runout);
-          origin.title = [fullLabel, column.rateLabel, runoutMonth && 'Projected runout ' + monthText(runoutMonth), column.sourceColumn && 'Source column ' + column.sourceColumn].filter(Boolean).join(' · ');
+          const action = nextPoolAction(column.runout);
+          origin.title = [fullLabel, column.rateLabel, action && action.label + ' · ' + dateText(action.date), column.sourceColumn && 'Source column ' + column.sourceColumn].filter(Boolean).join(' · ');
           const average = node('span', format(column.runout?.twoMonthAverageKg) + ' kg/mo', 'coverage-average');
           average.title = 'Two-month average pooled green use across verified related lots and profiles.';
           origin.append(average);
-          if (column.coverageThrough) origin.append(node('span', 'Through ' + (monthText(column.coverageThrough) || column.coverageThrough), 'coverage-rate'));
-          if (column.firstGapMonth) origin.append(node('span', 'Gap ' + (monthText(column.firstGapMonth) || column.firstGapMonth), 'coverage-rate'));
+          if (column.coverageThrough) origin.append(node('span', 'Plan through ' + (monthText(column.coverageThrough) || column.coverageThrough), 'coverage-rate'));
+          if (action) origin.append(node('span', action.label + ' ' + dateText(action.date), 'coverage-rate'));
           originRow.append(origin);
         });
       }
@@ -1133,22 +1206,25 @@ export const roasteryLabPage = String.raw`<!doctype html>
           const cell = column.cells?.find(cell => cell.month === month);
           const state = ['contracted', 'gap'].includes(cell?.state) ? cell.state : 'unknown';
           const stateLabel = state === 'contracted' ? 'Contracted' : state === 'gap' ? 'Uncontracted gap' : 'Unknown coverage';
-          const stockRunout = month === projectedPoolMonth(column.runout);
+          const period = supplyForecasts.get(column.runout?.poolId)?.[month];
+          const action = month >= coverageData.currentMonth ? supplyAction(column.runout, period) : null;
           const prefix = state === 'contracted' ? '✓ ' : state === 'gap' ? 'Gap · ' : '? ';
           const display = cell?.text?.trim() || (state === 'contracted' ? 'Contracted' : state === 'gap' ? 'No contract' : 'Unknown');
-          const td = node('td', undefined, state + (stockRunout ? ' stock-runout' : '') + (columnIndex === group.columns.length - 1 ? ' group-end' : ''));
+          const td = node('td', undefined, state + (action ? ' stock-runout' : '') + (columnIndex === group.columns.length - 1 ? ' group-end' : ''));
           const details = node('details', undefined, 'coverage-cell');
           details.dataset.coverageKey = column.id + '-' + month;
           details.open = open.has(details.dataset.coverageKey);
           const summary = node('summary');
           summary.append(node('span', prefix + display));
-          if (stockRunout) {
-            const badge = node('span', 'Runout', 'stock-runout-badge');
+          if (action) {
+            const badge = node('span', action.label, 'stock-runout-badge');
             badge.setAttribute('aria-hidden', 'true');
             summary.append(badge);
           }
-          summary.setAttribute('aria-label', label + ' ' + coverageYear + ', ' + group.name + ', ' + (column.label || 'Origin unavailable') + '. ' + stateLabel + '. ' + (stockRunout ? 'Projected runout estimate. ' : '') + display);
-          summary.title = stateLabel + ' · ' + display + (stockRunout ? ' · Projected runout estimate' : '');
+          if (period && month >= coverageData.currentMonth) summary.append(node('small', withUnit(period.earlyClosingKg, 'kg') + ' left on early release'));
+          summary.setAttribute('aria-label', label + ' ' + coverageYear + ', ' + group.name + ', ' + (column.label || 'Origin unavailable') + '. ' + stateLabel + '. ' +
+            (action ? action.label + ' by ' + dateText(action.date) + '. ' : '') + display);
+          summary.title = stateLabel + ' · ' + display + (action ? ' · ' + action.label : '');
           details.append(summary, node('p', stateLabel), node('p', cell?.text || 'No further plan details are recorded.'));
           details.append(node('p', 'Plan origin · ' + (column.label || 'Origin unavailable')));
           if (column.rateLabel) details.append(node('p', 'Plan rate · ' + column.rateLabel));
@@ -1157,7 +1233,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
           const populate = () => {
             if (populated || !details.open) return;
             populated = true;
-            details.append(poolInputDetails(column.runout, { lotsOpen: lotsOpen.has(column.runout?.poolId) }));
+            details.append(poolInputDetails(column.runout, { lotsOpen: lotsOpen.has(column.runout?.poolId), month }));
           };
           details.addEventListener('toggle', populate);
           populate();
@@ -1179,6 +1255,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
       el('coverageAverageNote').textContent = 'Pooled Cropster 2-month average: ' + (averageMonths.length === 2 ? averageMonths.join(' and ') : 'last two completed months') + ', in kg/month. Shared pool rates repeat across blends.';
       demandBaseline = consumption.roastedDemand ?? null;
       baselineAverages = Object.fromEntries((demandBaseline?.rows ?? []).map(row => [row.name, row.monthlyKg]));
+      refreshSupplyForecasts();
       renderDemandYear();
       renderAverageControls();
       renderCoverageCalendar();
@@ -1206,7 +1283,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
       const last = monthText(months.at(-1)?.month);
       el('originLastMonthLabel').textContent = last ? last + ' kg' : 'Last month kg';
       el('originAverageLabel').textContent = '3-month avg kg';
-      renderRunoutPools(consumption.runoutPools);
+      renderRunoutPools(coverageData.runoutPools);
     }
     function renderConsumption(consumption = {}) {
       const months = consumption.months || [];
@@ -1571,6 +1648,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
       consumptionVersion = undefined;
       coverageData = null;
       coverageYear = null;
+      supplyForecasts = new Map();
       selectedDemandMonth = null;
       demandBaseline = null;
       baselineAverages = {};

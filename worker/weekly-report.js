@@ -225,7 +225,7 @@ export async function collectWeeklyReport({ weekStart, stockroomCookie, env, now
     cropsterReading.then(() => readCropsterMonday({ db: env.DB, weekStart: week.start })),
     historical ? readFridayStock({ date: week.end, inventory, stockroomCookie, now, fetcher }) : stockMetric(inventory),
     readExpenses({ db: env.DB, env, week, fresh, now, fetcher }),
-    planningSource ? planningSource() : readPurchases({ now, fetcher, fresh }),
+    planningSource ? planningSource() : readPurchases({ now, fetcher, fresh, env }),
     Promise.allSettled([
       readWeeklyDemand(week.start, demandOptions),
       readWeeklyDemand(previousWeek, demandOptions),

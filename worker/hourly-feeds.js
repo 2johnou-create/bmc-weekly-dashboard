@@ -33,7 +33,7 @@ async function collectFeeds(env, week, now, fetcher) {
     readWeeklyDemand(week.start, demandOptions),
     readWeeklyDemand(addDays(week.start, -7), demandOptions),
     readExpenses({db:env.DB, env, week, persist:true, ...options}),
-    readPurchases(options),
+    readPurchases({...options, env}),
     readCoffeeC(options),
     readDispatchStatus({weekStart:week.start, env, now, fetcher}),
     readBackgroundStock(env, fetcher),

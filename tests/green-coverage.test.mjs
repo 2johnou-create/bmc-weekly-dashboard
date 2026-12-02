@@ -88,7 +88,7 @@ test("actual recipe coffees resolve profile aliases and shared origin consumptio
   assert.equal(result.origins.some(origin => origin.name === "Honduras" || origin.name === "China" || origin.name === "Indonesia"), false);
   assert.equal(result.origins.some(origin => origin.name === "Unrelated Specialty"), false);
   assert.deepEqual(result.origins.find(origin => origin.name === names.decaf).usedFor, [{ name: "Decaf", percent: null }]);
-  assert.match(result.originNote, /not allocated to blends/);
+  assert.match(result.originNote, /grouped by origin/);
 });
 
 test("stock-only depletion stays independent of contract continuity and unknown months stop coverage", () => {

@@ -2,6 +2,7 @@ import { HttpError } from "./auth.js";
 import { addDays, mondayOf, sydneyDate, validDate } from "./metrics.js";
 import { readLabSettings } from "./roastery-lab-settings.js";
 import { buildRunoutPools } from "./profile-runout.js";
+import { addDatedSupply } from "./supply-forecast.js";
 
 const signatureNames = ["Liberty", "Rhythm", "OH"];
 const parts = ["inventory", "recipes", "use", "loss"];
@@ -363,7 +364,8 @@ export function mergeGreenCoverage(consumption = {}, prices = {}, contracts = {}
   const laneOrigins = new Map();
   const laneProfileGroups = new Map();
   const poolsByProfile = new Map(), ambiguousProfiles = new Set();
-  for (const pool of Array.isArray(consumption.runoutPools) ? consumption.runoutPools : []) {
+  const runoutPools = addDatedSupply(Array.isArray(consumption.runoutPools) ? consumption.runoutPools : [], contracts.supplierShipments);
+  for (const pool of runoutPools) {
     for (const profileId of Array.isArray(pool?.profileGroupIds) ? pool.profileGroupIds : []) {
       if (poolsByProfile.has(profileId)) ambiguousProfiles.add(profileId);
       poolsByProfile.set(profileId, pool);
@@ -482,8 +484,10 @@ export function mergeGreenCoverage(consumption = {}, prices = {}, contracts = {}
     note: coverageText(contracts.note) || "The CONTRACTS planning calendar is unavailable. Unknown months are left unconfirmed.",
     years, currentYear, currentMonth,
     twoMonthAverageMonths: validDate(today) ? previousMonths(today).slice(-2) : [],
-    groups, origins, runoutPools: Array.isArray(consumption.runoutPools) ? consumption.runoutPools : [],
-    originNote: "Observed green use is reported once per actual Cropster coffee across all recorded locations, not allocated to blends. Recipe percentages describe use; shared Brazil also serves other coffees. Projected runout uses verified linked-lot pools and explicitly captured additional contracts without counting supplier stock twice. All recorded coffees explicitly named Decaf or Decaffeinated are shown separately; their recipe shares are not recorded and the contract plan does not allocate their use.",
+    groups, origins, runoutPools,
+    supplierSources: contracts.supplierShipments?.sources ?? [],
+    forecastEndMonth: currentYear ? new Date(Date.UTC(currentYear, Number(currentMonth.slice(5, 7)) + 22, 1)).toISOString().slice(0, 7) : null,
+    originNote: "Observed green use is grouped by origin across all recorded locations. Decaf origins are shown separately. Shared stock pools include all linked use. Booking gaps use warehouse balances and dated supplier windows.",
   };
 }
 

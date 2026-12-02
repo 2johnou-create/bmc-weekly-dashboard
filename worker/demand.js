@@ -138,7 +138,7 @@ function excelDate(value, date1904) {
   const parsed = new Date(`${date}T00:00:00Z`);
   return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date ? date : null;
 }
-function workbookArchive(bytes) {
+function workbookArchive(bytes, drawings = false) {
   if (!(bytes instanceof Uint8Array) || bytes.byteLength > MAX_BYTES || bytes[0] !== 80 || bytes[1] !== 75) throw new Error("The source did not return an Excel workbook.");
   let entries = 0, totalSize = 0;
   const names = new Set();
@@ -146,7 +146,8 @@ function workbookArchive(bytes) {
     if (++entries > 200 || names.has(file.name) || file.name.split("/").includes("..") || file.name.startsWith("/")) throw new Error("Workbook archive is not supported.");
     names.add(file.name);
     if (!Number.isSafeInteger(file.originalSize) || file.originalSize > MAX_BYTES || (totalSize += file.originalSize) > 8_000_000) throw new Error("Workbook is too large.");
-    return /^xl\/(?:workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|styles\.xml|worksheets\/sheet\d+\.xml)$/.test(file.name);
+    return /^xl\/(?:workbook\.xml|_rels\/workbook\.xml\.rels|sharedStrings\.xml|styles\.xml|worksheets\/sheet\d+\.xml)$/.test(file.name)
+      || drawings && /^xl\/(?:worksheets\/_rels\/sheet\d+\.xml\.rels|drawings\/(?:drawing\d+\.xml|_rels\/drawing\d+\.xml\.rels)|media\/image\d+\.(?:png|jpe?g))$/.test(file.name);
   } });
   return archive;
 }
@@ -184,8 +185,8 @@ function sheetFormats(styleBytes, sheetXml) {
   return formats;
 }
 
-export function parseWorkbookSheet(bytes, sheetIndex, expectedName, { styles = false } = {}) {
-  const archive = workbookArchive(bytes);
+export function parseWorkbookSheet(bytes, sheetIndex, expectedName, { styles = false, drawings = false } = {}) {
+  const archive = workbookArchive(bytes, drawings);
   const workbook = safeXml(archive["xl/workbook.xml"]);
   const rels = safeXml(archive["xl/_rels/workbook.xml.rels"]);
   const list = [...workbook.matchAll(/<sheet\b([^>]+)\/?\s*>/g)];
@@ -198,12 +199,37 @@ export function parseWorkbookSheet(bytes, sheetIndex, expectedName, { styles = f
   const sharedXml = archive["xl/sharedStrings.xml"] ? safeXml(archive["xl/sharedStrings.xml"]) : "";
   const shared = [...sharedXml.matchAll(/<(?:\w+:)?si\b[^>]*>([\s\S]*?)<\/(?:\w+:)?si>/g)].map(match => texts(match[1]));
   if (shared.length > 20_000) throw new Error("Workbook text is too large.");
-  const selectedXml = safeXml(archive[target.startsWith("/") ? target.slice(1) : `xl/${target}`]);
+  const path = target.startsWith("/") ? target.slice(1) : `xl/${target}`;
+  const selectedXml = safeXml(archive[path]);
   return {
     cells: cells(selectedXml, shared),
     date1904: /<workbookPr\b[^>]*date1904=["'](?:1|true)["']/i.test(workbook),
     ...(styles ? { formats: sheetFormats(archive["xl/styles.xml"], selectedXml) } : {}),
+    ...(drawings ? { imageAtRow: row => workbookImageAtRow(archive, path, selectedXml, row) } : {}),
   };
+}
+
+function workbookImageAtRow(archive, sheetPath, sheetXml, row) {
+  const lookup = (path, id) => {
+    if (!id || !archive[path]) return null;
+    for (const [, attrs] of safeXml(archive[path]).matchAll(/<Relationship\b([^>]+)\/?>/g)) {
+      if (attribute(attrs, "Id") === id && attribute(attrs, "TargetMode") !== "External") return attribute(attrs, "Target");
+    }
+    return null;
+  };
+  const sheet = sheetPath.match(/^xl\/worksheets\/(sheet\d+\.xml)$/)?.[1];
+  const drawingId = attribute(sheetXml.match(/<drawing\b([^>]+)\/?>/)?.[1] ?? "", "r:id");
+  const drawing = lookup("xl/worksheets/_rels/" + sheet + ".rels", drawingId)?.match(/^(?:\.\.\/|\/xl\/)drawings\/(drawing\d+\.xml)$/)?.[1];
+  if (!drawing || !archive["xl/drawings/" + drawing]) return null;
+  const images = [];
+  for (const [, anchor] of safeXml(archive["xl/drawings/" + drawing]).matchAll(/<xdr:(?:oneCellAnchor|twoCellAnchor)\b[^>]*>([\s\S]*?)<\/xdr:(?:oneCellAnchor|twoCellAnchor)>/g)) {
+    const from = anchor.match(/<xdr:from>([\s\S]*?)<\/xdr:from>/)?.[1];
+    if (!from || Number(from.match(/<xdr:row>(\d+)<\/xdr:row>/)?.[1]) + 1 !== row) continue;
+    const embed = attribute(anchor.match(/<a:blip\b([^>]+)\/?>/)?.[1] ?? "", "r:embed");
+    const file = lookup("xl/drawings/_rels/" + drawing + ".rels", embed)?.match(/^(?:\.\.\/|\/xl\/)media\/(image\d+\.(?:png|jpe?g))$/)?.[1];
+    if (file && archive["xl/media/" + file]) images.push(archive["xl/media/" + file]);
+  }
+  return images.length === 1 ? images[0] : null;
 }
 
 export function parseWeeklyDemandWorkbook(bytes, weekStart, filename = "") {

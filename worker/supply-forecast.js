@@ -1,0 +1,141 @@
+import { monthlyDemandChange, poolDemandRates } from "./demand-forecast.js";
+import { shipmentWindow } from "./supplier-contracts.js";
+
+const families = [
+  ["bolaven", /laos.*bolaven/], ["tad-fane", /laos.*tad fane/],
+  ["bom-dia", /bra(?:zil|sil).*bom dia/], ["agueda", /bra(?:zil|sil).*agueda/],
+  ["santos", /\b(?:br|brazil|brasil) santos\b/], ["callao", /peru.*(?:callao|cajamarca)/],
+  ["mestiza", /peru.*mestiza/], ["korofeigu", /png.*korofeigu/],
+  ["la-flor", /honduras.*la flor/], ["el-paraiso", /honduras.*el paraiso/],
+  ["el-paseo", /colombia.*el paseo/], ["supremo", /\b(?:co|colombia) supremo\b/],
+  ["decaf", /\b(?:co|colombia)\b.*decaf/], ["sidamo", /(?:ethiopi|\bet\b).*sidamo/],
+  ["adorsi", /ethiopi.*adorsi/], ["ap-1", /\b(?:id|indonesia)\b.*robusta.*ap[ -]1/],
+  ["sitatunga", /uganda.*robusta/],
+];
+const identity = value => {
+  const label = value.toLowerCase().replace(/[^a-z0-9 -]/g, " ");
+  return families.find(([, pattern]) => pattern.test(label))?.[0];
+};
+const supplierAt = location => {
+  if (/^(?:cofi[ -]?com|volcafe)(?:\s|$)/i.test(location)) return "Volcafe";
+  if (/^iac(?:\s|$)/i.test(location)) return "IAC";
+  return null;
+};
+const companyWarehouse = location => /^(?:marrickville|roastery|black market coffee|bmc)(?:\s|$)/i.test(location);
+const dateInLot = name => shipmentWindow(name.match(/\(([^()]+)\)\s*$/)?.[1]);
+
+export function addDatedSupply(pools, shipmentPlan) {
+  const records = shipmentPlan?.records ?? [];
+  const linked = new Map();
+  for (const pool of pools) {
+    for (const lot of pool.lotRows) {
+      const family = identity(lot.name);
+      if (!family) continue;
+      const owners = linked.get(family) ?? new Set();
+      owners.add(pool.poolId);
+      linked.set(family, owners);
+    }
+  }
+  return pools.map(pool => {
+    if (!pool.asOf || !Number.isFinite(pool.totalKg) || !(pool.projectionInputs?.monthlyKg > 0)) return pool;
+    let warehouseKg = 0, undatedKg = 0;
+    const supplierPositions = [];
+    for (const lot of pool.lotRows) for (const location of lot.locations) {
+      if (companyWarehouse(location.name)) warehouseKg += location.kg;
+      else if (location.kg > 0) supplierPositions.push({ supplier: supplierAt(location.name), family: identity(lot.name),
+        kg:location.kg, window:dateInLot(lot.name), name:lot.name, location:location.name });
+    }
+
+    const arrivals = [];
+    const knownIds = new Set(records.map(row => row.id));
+    for (const row of [...records].sort((a, b) => a.from.localeCompare(b.from))) {
+      const family = identity(row.grade);
+      if (!family || linked.get(family)?.size !== 1 || !linked.get(family).has(pool.poolId)) continue;
+      const positions = supplierPositions.filter(position => position.supplier === row.supplier && position.family === family);
+      const matching = positions.filter(position => !position.window ||
+        position.window.from <= row.through && row.from <= position.window.through);
+      let pendingKg = row.kg;
+      for (const position of matching) {
+        if (!(position.kg > 0 && pendingKg > 0)) continue;
+        const kg = Math.min(position.kg, pendingKg);
+        position.kg -= kg;
+        pendingKg -= kg;
+        const from = position.window && position.window.from > row.from ? position.window.from : row.from;
+        if (row.through >= pool.asOf) arrivals.push({ ...row, kg, from, source: "Supplier contract" });
+        else undatedKg += kg;
+      }
+      // A workbook-only lot is only added when its identity is already linked
+      // and Cropster has no dated supplier position for it or matching receipt.
+      if (!positions.length && !pool.lotRows.some(lot => identity(lot.name) === family && lot.locations.some(location => location.kg > 0))
+        && row.through >= pool.asOf) arrivals.push({ ...row, source: "Supplier contract" });
+    }
+    for (const position of supplierPositions) {
+      if (!(position.kg > 0)) continue;
+      // A dated Cropster lot can supplement a missing supplier line, but an
+      // already-matched contract cannot reappear through its residual balance.
+      const exists = records.some(row => row.supplier === position.supplier && identity(row.grade) === position.family &&
+        position.window?.from <= row.through && row.from <= position.window?.through);
+      if (position.window?.through >= pool.asOf && !exists) arrivals.push({
+        ...position.window, kg:position.kg, grade:position.name, supplier:position.supplier ?? position.location, source:"Cropster lot window",
+      });
+      else undatedKg += position.kg;
+    }
+    for (const booking of pool.additionalBookings ?? []) {
+      if (!(booking.kg > 0) || knownIds.has(booking.id)) continue;
+      if (booking.date && booking.date >= pool.asOf) arrivals.push({
+        id:booking.id, supplier:"Cropster", grade:booking.lotId, kg:booking.kg, from:booking.date, through:booking.date, source:"Recorded availability date",
+      });
+      else undatedKg += booking.kg;
+    }
+    const combined = new Map();
+    for (const arrival of arrivals) {
+      const key = JSON.stringify([arrival.supplier, arrival.grade, arrival.from, arrival.through, arrival.source]);
+      const previous = combined.get(key);
+      combined.set(key, previous ? { ...previous, kg: previous.kg + arrival.kg } : arrival);
+    }
+    return { ...pool, supply: { warehouseKg, undatedKg, arrivals:[...combined.values()].sort((a, b) => a.from.localeCompare(b.from)) } };
+  });
+}
+
+// Also runs in the browser so individual demand changes never move a booked
+// shipment window. Demand is spread over the days of each calendar month.
+export function projectDatedSupply(pool, monthChanges, averages, baseline, currentMonth, endMonth) {
+  if (!pool?.supply || !pool.asOf || !endMonth || !(pool.projectionInputs?.monthlyKg > 0)) return null;
+  const dayMs = 86_400_000;
+  const stockDay = Date.parse(pool.asOf + "T00:00:00Z");
+  const dayFrom = stockDay + dayMs;
+  const end = new Date(endMonth + "-01T00:00:00Z");
+  end.setUTCMonth(end.getUTCMonth() + 1);
+  const scheduled = [new Map(), new Map()];
+  for (const arrival of pool.supply.arrivals) {
+    [arrival.from, arrival.through].forEach((date, index) => {
+      const day = Math.max(dayFrom, Date.parse(date + "T00:00:00Z"));
+      if (Number.isFinite(day)) scheduled[index].set(day, (scheduled[index].get(day) ?? 0) + arrival.kg);
+    });
+  }
+  const balances = [pool.supply.warehouseKg, pool.supply.warehouseKg];
+  const { plannedKg, otherKg } = poolDemandRates(pool, averages, baseline);
+  const monthly = {};
+  let month = "", rate = 0, period;
+  for (let at = dayFrom; at < end.getTime(); at += dayMs) {
+    const date = new Date(at), label = date.toISOString().slice(0, 10), key = label.slice(0, 7);
+    if (key !== month) {
+      month = key;
+      const days = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+      const expected = month >= currentMonth ? plannedKg * (1 + monthlyDemandChange(month, monthChanges) / 100) + otherKg : pool.projectionInputs.monthlyKg;
+      rate = expected / days;
+      period = monthly[key] = { demandKg:0, shortageKg:0, lateShortageKg:0, firstGap:null, lateFirstGap:null,
+        earlyClosingKg:0, lateClosingKg:0, earlyArrivalKg:0, lateArrivalKg:0 };
+    }
+    const earlyArrival = scheduled[0].get(at) ?? 0, lateArrival = scheduled[1].get(at) ?? 0;
+    const early = balances[0] + earlyArrival - rate, late = balances[1] + lateArrival - rate;
+    balances[0] = period.earlyClosingKg = Math.max(0, early);
+    balances[1] = period.lateClosingKg = Math.max(0, late);
+    if (early < -0.000001) { period.shortageKg -= early; period.firstGap ??= label; }
+    if (late < -0.000001) { period.lateShortageKg -= late; period.lateFirstGap ??= label; }
+    period.demandKg += rate;
+    period.earlyArrivalKg += earlyArrival;
+    period.lateArrivalKg += lateArrival;
+  }
+  return monthly;
+}

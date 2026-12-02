@@ -120,6 +120,9 @@ export function buildRunoutPools(data = {}, today) {
     const inventoryKg = completeLinks && validInventory ? lotIds.reduce((sum, lotId) => sum + inventoryFor(lotId), 0) : null;
     const additionalContractKg = completeLinks && completeContracts ? lotIds.reduce((sum, lotId) => sum + (extra.get(lotId) ?? 0), 0) : null;
     const totalKg = inventoryKg === null || additionalContractKg === null ? null : inventoryKg + additionalContractKg;
+    const additionalBookings = totalKg === null ? [] : [...contracts.values()]
+      .filter(row => lotIds.includes(row.lotId) && row.remainingKg > row.includedInventoryKg)
+      .map(row => ({ id:row.id, lotId:row.lotId, kg:row.remainingKg - row.includedInventoryKg, date:row.availableFrom }));
     const use = monthly.map(month => completeLinks && !month.unknown && lotIds.every(lotId => !month.invalidIds.has(lotId))
       && month.ambiguous.every(candidates => lotIds.every(lotId => !candidates.has(lotId)))
       ? lotIds.reduce((sum, lotId) => sum + (month.quantities.get(lotId) ?? 0), 0) : null);
@@ -158,6 +161,7 @@ export function buildRunoutPools(data = {}, today) {
       totalKg: round(totalKg), inventoryKg: round(inventoryKg), additionalContractKg: round(additionalContractKg),
       avgMonthlyKg: round(avgMonthlyKg),
       ...(totalKg !== null && avgMonthlyKg !== null ? { projectionInputs: { quantityKg: totalKg, monthlyKg: avgMonthlyKg } } : {}),
+      ...(additionalBookings.length ? { additionalBookings } : {}),
       twoMonthAverageKg: round(twoMonthAverageKg), lotCount: lotIds.length, lotRows,
       locations: [...locations.values()].sort((left, right) => left.name.localeCompare(right.name, "en-AU")).map(position => ({ ...position, kg: round(position.kg) })),
       depletionMonth: partialOverlap ? null : finishMonth(stock.asOf, totalKg, avgMonthlyKg), note: notes.join(" "), asOf: validDate(stock.asOf) ? stock.asOf : null,

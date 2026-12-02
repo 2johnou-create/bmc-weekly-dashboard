@@ -121,7 +121,7 @@ async function roasteryReport(env, { fresh = false, jobId = null, syncWebsite = 
   const cropster = cropsterResult ? typeof cropsterResult === 'function' ? await cropsterResult() : cropsterResult :
     await readCurrentCropster({ env, weekStart: week.start, followingWeekStart: addDays(week.start, 7), now, fresh: syncWebsite, jobId });
   const [data, coffeeC, purchases] = await Promise.all([
-    readRoasteryLab(env.DB, now), readCoffeeC({ now, fresh }), readPurchases({ now, fresh }),
+    readRoasteryLab(env.DB, now), readCoffeeC({ now, fresh }), readPurchases({ now, fresh, env }),
   ]);
   const report = {
     ...data,
@@ -312,7 +312,7 @@ export default {
         // its dedicated server read token, so its feed can be rechecked here.
         const [demand, priorDemand, expenses, purchases, coffeeC, lab, dispatch] = await Promise.all([
           readWeeklyDemand(week.start, { DB:env.DB, fresh: true }), readWeeklyDemand(addDays(week.start, -7), { DB:env.DB, fresh: true }),
-          readExpenses({ db: env.DB, env, week, now, fresh: true }), readPurchases({ now, fresh: true }),
+          readExpenses({ db: env.DB, env, week, now, fresh: true }), readPurchases({ now, fresh: true, env }),
           readCoffeeC({ now, fresh: true }), readRoasteryLab(env.DB, now),
           readDispatchStatus({ weekStart: week.start, env, now }),
         ]);

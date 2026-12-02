@@ -1,6 +1,7 @@
 import { parseWorkbookSheet, readBytes } from "./demand.js";
 import { sydneyDate, validDate } from "./metrics.js";
 import { parseContractsWorkbook, unavailableContracts } from "./contracts.js";
+import { readSupplierContracts } from "./supplier-contracts.js";
 
 export const PURCHASE_WORKBOOK_ID = "1q-R7UP0ilUTbWoXY87rpaMYIrxZGZ6cqoBQIUHBvrF8";
 export const PURCHASE_SHEET = "ORDER PLAN";
@@ -173,7 +174,7 @@ export function parsePurchaseWorkbook(bytes, today = sydneyDate()) {
   };
 }
 
-export async function readPurchases({ now = new Date(), fetcher = fetch, fresh = false } = {}) {
+export async function readPurchases({ now = new Date(), fetcher = fetch, fresh = false, env = {} } = {}) {
   const current = new Date(now);
   const timestamp = current.getTime();
   const today = Number.isFinite(timestamp) ? sydneyDate(current) : null;
@@ -197,7 +198,10 @@ export async function readPurchases({ now = new Date(), fetcher = fetch, fresh =
     try { report = parsePurchaseWorkbook(bytes, today); }
     catch { report = { events: [], status: "unavailable", note: "The ORDER PLAN purchase calendar could not be parsed. Open the source workbook." }; }
     const greenForecast = parseGreenForecastWorkbook(bytes, today);
-    const contracts = parseContractsWorkbook(bytes);
+    const contracts = {
+      ...parseContractsWorkbook(bytes),
+      supplierShipments: await readSupplierContracts(bytes, env.VOLCAFE_CONTRACT_SNAPSHOT_JSON),
+    };
     const asOf = current.toISOString();
     if (greenForecast.value !== null) greenForecast.asOf = asOf;
     if (contracts.status !== "unavailable") contracts.asOf = asOf;

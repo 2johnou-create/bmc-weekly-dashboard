@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {labReport} from '../worker/roastery-lab.js';
-import {adjustedRunoutMonth, monthlyDemandChange, poolDemandRates} from '../worker/demand-forecast.js';
+import {monthlyDemandChange, poolDemandRates} from '../worker/demand-forecast.js';
 
 const today = '2026-11-26';
 
@@ -47,33 +47,14 @@ test('each month accepts an independent increase or decrease',()=>{
   assert.equal(monthlyDemandChange('2027-02',{'2027-02':Infinity}),0);
 });
 
-test('runout applies seasonal changes to the same partial inventory month and keeps baseline by default',()=>{
-  const pool={asOf:'2026-11-15',depletionMonth:'2027-03',totalKg:450,avgMonthlyKg:100};
-  assert.equal(adjustedRunoutMonth(pool,'2026-11',{}),'2027-03');
-  assert.equal(adjustedRunoutMonth(pool,'2026-11',{'2026-12':100}),'2027-02');
-  assert.equal(adjustedRunoutMonth(pool,'2026-11',{'2027-01':-50}),'2027-04');
-  assert.equal(adjustedRunoutMonth(pool,'2026-11',{'2026-12':100,'2027-01':-100}),'2027-03');
-  assert.equal(adjustedRunoutMonth(pool,'2026-11',{'2027-04':100}),'2027-03');
-  assert.equal(adjustedRunoutMonth(pool,'2027-01',{'2026-12':100}),'2027-03');
-  assert.equal(adjustedRunoutMonth({...pool,depletionMonth:null},'2026-11',{'2026-12':100}),null);
-});
-
-test('runout keeps exact boundaries and only treats the remainder of the current month as available',()=>{
-  const pool={asOf:'2026-11-15',depletionMonth:'2026-12',totalKg:100,avgMonthlyKg:100};
-  assert.equal(adjustedRunoutMonth(pool,'2026-11',{'2026-11':100}),'2026-11');
-  assert.equal(adjustedRunoutMonth({...pool,projectionInputs:{quantityKg:100.001,monthlyKg:100}},'2026-11',{'2026-11':100}),'2026-12');
-});
-
 test('custom roasted averages scale just their part of a shared green pool',()=>{
   const pool={asOf:'2026-11-15',depletionMonth:'2027-03',totalKg:450,avgMonthlyKg:100,
     forecastUse:[{name:'Liberty',monthlyGreenKg:50},{name:'Rhythm',monthlyGreenKg:40}]};
   const baseline={Liberty:40,Rhythm:30};
   assert.deepEqual(poolDemandRates(pool,{Liberty:80},baseline),{plannedKg:140,otherKg:10});
-  assert.equal(adjustedRunoutMonth(pool,'2026-11',{}, {Liberty:80},baseline),'2027-02');
-  assert.equal(adjustedRunoutMonth(pool,'2026-11',{'2026-12':100},{Liberty:80},baseline),'2027-01');
-  assert.equal(adjustedRunoutMonth(pool,'2026-11',{}, {},baseline),'2027-03');
+  assert.deepEqual(poolDemandRates(pool,{},baseline),{plannedKg:90,otherKg:10});
   const exclusive={...pool,forecastUse:[{name:'Liberty',monthlyGreenKg:100}]};
-  assert.equal(adjustedRunoutMonth(exclusive,'2026-11',{}, {Liberty:0},baseline),null);
+  assert.deepEqual(poolDemandRates(exclusive,{Liberty:0},baseline),{plannedKg:0,otherKg:0});
 });
 
 test('Cropster profile weights apportion one shared stock pool without adding stock or use',()=>{
