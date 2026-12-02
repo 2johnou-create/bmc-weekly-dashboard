@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { zipSync, strToU8 } from "../vendor/fflate.mjs";
 import { readSupplierContracts, shipmentWindow } from "../worker/supplier-contracts.js";
-import { addDatedSupply, projectDatedSupply } from "../worker/supply-forecast.js";
+import { addDatedSupply, calendarSupplyState, projectDatedSupply } from "../worker/supply-forecast.js";
 
 const lot = (name, ...locations) => ({name, locations:locations.map(([name, kg]) => ({name, kg}))});
 const pool = (poolId, ...lots) => ({poolId, lotRows:lots, totalKg:1000, profileNames:["Test profile"], asOf:"2026-12-01",
@@ -101,4 +101,18 @@ test("supplier tables validate remaining kg and a changed image never reuses its
   const changed = await readSupplierContracts(exportFixture(new Uint8Array([3,2,1])),snapshot);
   assert.equal(changed.sources[0].status,"image-needs-review");
   assert.deepEqual(changed.records.map(row=>row.supplier),["IAC"]);
+});
+
+test("the calendar flags booking gaps even on contracted lanes, and separates release risk and missing data", () => {
+  const report = {...pool("decaf"), supply:{warehouseKg:100,undatedKg:0,arrivals:[
+    booking("Volcafe","a","Decaf",500,"Dec-2026"),
+  ]}};
+  const december = projectDatedSupply(report,{}, {}, {Liberty:250},"2026-12","2027-01");
+  assert.equal(calendarSupplyState(december["2026-12"],"contracted",false),"release");
+  assert.equal(calendarSupplyState(december["2027-01"],"contracted",false),"booking");
+  assert.equal(calendarSupplyState({firstGap:null,lateFirstGap:null},"gap",false),"covered");
+  assert.equal(calendarSupplyState(null,"contracted",false),"planned");
+  assert.equal(calendarSupplyState(null,"gap",false),"unknown");
+  assert.equal(calendarSupplyState(december["2027-01"],"contracted",true),"booked");
+  assert.equal(calendarSupplyState(null,"gap",true),"past");
 });

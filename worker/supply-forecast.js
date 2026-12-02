@@ -139,3 +139,13 @@ export function projectDatedSupply(pool, monthChanges, averages, baseline, curre
   }
   return monthly;
 }
+
+export function calendarSupplyState(period, planState, historical) {
+  if (!historical && period) {
+    if (period.firstGap) return "booking";
+    if (period.lateFirstGap) return "release";
+    return "covered";
+  }
+  if (planState === "contracted") return historical ? "booked" : "planned";
+  return historical ? "past" : "unknown";
+}

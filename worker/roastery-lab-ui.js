@@ -1,5 +1,5 @@
 import { maxAverageKg, maxDemandIncrease, monthlyDemandChange, poolDemandRates } from "./demand-forecast.js";
-import { projectDatedSupply } from "./supply-forecast.js";
+import { calendarSupplyState, projectDatedSupply } from "./supply-forecast.js";
 
 export const roasteryLabPage = String.raw`<!doctype html>
 <html lang="en-AU">
@@ -109,22 +109,23 @@ export const roasteryLabPage = String.raw`<!doctype html>
     .coverage-controls h2 { margin:0; }
     .coverage-controls label { display:flex; align-items:center; gap:.5rem; font-size:.875rem; font-weight:700; }
     .coverage-controls select { min-height:2.7rem; padding:.35rem .6rem; border:1px solid var(--line); border-radius:.3rem; background:var(--paper); color:var(--ink); }
-    .coverage-legend { display:flex; flex-wrap:wrap; gap:.35rem 1rem; font-size:.875rem; margin-bottom:.6rem; color:var(--muted); }
+    .coverage-legend { display:flex; flex-wrap:wrap; gap:.35rem 1rem; font-size:.875rem; margin:.65rem 0; color:var(--muted); }
     .coverage-legend span { display:inline-flex; align-items:center; gap:.35rem; }
-    .coverage-key { width:.85rem; height:.85rem; display:inline-block; border:1px solid rgb(0 0 0 / .15); }
-    .contracted { background:#d6e9d1; color:#254d31; }
-    .gap { background:#f5d1cc; color:#832c28; }
-    .unknown { background:#e7eae6; color:#526059; }
-    .coverage-key.stock-runout-key { background:#f7e2ac; border:2px solid #8b6018; }
+    .coverage-key { width:.9rem; height:.9rem; display:inline-block; border:1px solid currentColor; border-radius:.15rem; }
+    .coverage-booking { background:#f9cdca; color:#771d25; }
+    .coverage-release { background:#ffedbd; color:#68490d; }
+    .coverage-covered { background:#e3eee4; color:#28533a; }
+    .coverage-unknown,.coverage-planned { background:#eff2ef; color:#526059; }
+    .coverage-past,.coverage-booked { background:#fafbf9; color:#58645d; }
     .coverage-scroll { overflow:auto; max-height:44rem; border:1px solid var(--line); border-radius:.3rem; scrollbar-width:thin; }
     .coverage-scroll:focus-visible { outline-offset:2px; }
-    .coverage-matrix { width:100%; min-width:1080px; table-layout:fixed; border-collapse:separate; border-spacing:0; font-size:.875rem; line-height:1.3; }
-    .coverage-matrix th,.coverage-matrix td { padding:.4rem .5rem; border-inline-end:1px solid #b8c4b5; border-bottom:1px solid #b8c4b5; vertical-align:top; text-align:left; }
+    .coverage-matrix { width:100%; min-width:48rem; table-layout:fixed; border-collapse:separate; border-spacing:0; font-size:.875rem; line-height:1.3; }
+    .coverage-matrix th,.coverage-matrix td { padding:.4rem .55rem; border-inline-end:1px solid var(--line); border-bottom:1px solid var(--line); vertical-align:middle; text-align:left; }
     .coverage-matrix thead th { position:sticky; z-index:3; background:#f1f4ed; color:var(--green); }
-    .coverage-matrix .coverage-group th { top:0; height:2.6rem; vertical-align:middle; font-size:1rem; font-weight:750; border-bottom:2px solid #8c9d89; }
-    .coverage-matrix .coverage-origins th { top:2.6rem; font-weight:700; overflow-wrap:anywhere; }
-    .coverage-matrix .month-corner { left:0; z-index:5; width:6.7rem; }
-    .coverage-matrix tbody th { position:sticky; left:0; z-index:2; background:#fafbf7; font-weight:700; }
+    .coverage-matrix .coverage-group th { top:0; height:2.4rem; font-size:1rem; font-weight:750; background:#e7eee7; }
+    .coverage-matrix .coverage-origins th { top:2.4rem; font-weight:700; overflow-wrap:anywhere; }
+    .coverage-matrix .month-corner { left:0; z-index:5; width:5.65rem; }
+    .coverage-matrix tbody th { position:sticky; left:0; z-index:2; background:#f5f7f3; font-weight:700; }
     .demand-controls { display:grid; gap:.65rem; padding:.8rem; margin:.65rem 0; border:1px solid #b8c4b5; border-radius:.6rem; }
     .demand-controls legend { padding:0 .3rem; font-weight:750; }
     .demand-averages,.demand-breakdown { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:.55rem; }
@@ -143,24 +144,28 @@ export const roasteryLabPage = String.raw`<!doctype html>
     .demand-breakdown div { padding:.5rem; border-radius:.35rem; background:#fff; }
     .demand-breakdown dt { color:var(--muted); font-size:.82rem; }
     .demand-breakdown dd { margin:.2rem 0 0; font-weight:750; font-variant-numeric:tabular-nums; }
-    .month-demand-button { display:block; width:100%; min-height:2rem; text-align:left; padding:.25rem; border:1px solid transparent; border-radius:.3rem; background:transparent; color:var(--green); font:inherit; text-decoration:underline; text-underline-offset:.2em; cursor:pointer; }
-    .month-demand-button:hover,.month-demand-button[aria-pressed="true"] { border-color:#8c9d89; background:#e6eee1; }
+    .month-demand-button { display:grid; width:100%; min-height:2.75rem; align-content:center; text-align:left; padding:.35rem .45rem; border:0; background:transparent; color:inherit; font:inherit; text-decoration:underline; text-underline-offset:.2em; }
     @media (max-width:600px) { .demand-averages,.demand-breakdown { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-    .coverage-matrix .group-end { border-inline-end:3px solid #8c9d89; }
-    .coverage-rate { display:block; font-size:.875rem; font-weight:450; color:var(--muted); margin-top:.15rem; }
+    .coverage-matrix .group-end { border-inline-end:2px solid #b7c4b9; }
     .coverage-average { display:block; margin-top:.2rem; font-size:.8125rem; font-weight:650; line-height:1.3; color:#425749; font-variant-numeric:tabular-nums; }
     .coverage-average-note { margin:0 0 .6rem; font-size:.8125rem; line-height:1.45; color:var(--muted); }
-    .coverage-current > th { background:#fff0c8; box-shadow:inset 3px 0 #a5282c; }
-    .coverage-current > th small { display:block; font-size:.75rem; font-weight:650; }
-    .coverage-matrix td { padding:.1rem; }
-    .coverage-cell summary { min-height:2rem; padding:.2rem .25rem; cursor:pointer; display:block; overflow-wrap:anywhere; }
-    .coverage-matrix td.stock-runout { box-shadow:inset 0 0 0 2px #8b6018; }
-    .stock-runout .coverage-cell summary { position:relative; padding-inline-end:4.1rem; }
-    .coverage-cell summary .stock-runout-badge { position:absolute; inset-inline-end:.2rem; top:50%; transform:translateY(-50%); display:block; padding:.08rem .2rem; border:1px solid #8b6018; border-radius:.2rem; background:#f7e2ac; color:#603f09; font-size:.875rem; line-height:1.2; font-weight:700; white-space:nowrap; }
-    .coverage-cell summary::-webkit-details-marker { display:none; }
-    .coverage-cell summary::marker { content:""; }
-    .coverage-cell summary span { display:-webkit-box; -webkit-line-clamp:1; -webkit-box-orient:vertical; overflow:hidden; }
-    .coverage-cell p { padding:.2rem .25rem; font-size:.8rem; white-space:pre-wrap; overflow-wrap:anywhere; }
+    .coverage-current > th { box-shadow:inset 3px 0 var(--green); }
+    .coverage-matrix .coverage-month-needs-booking { background:#f9cdca; color:#771d25; box-shadow:inset 3px 0 #a5282c; }
+    .month-demand-button small,.coverage-cell small { display:block; font-size:.77rem; font-weight:600; }
+    .coverage-matrix tbody th,.coverage-matrix td { padding:0; }
+    .coverage-cell { display:grid; align-content:center; gap:.05rem; width:100%; min-height:2.75rem; padding:.35rem .5rem; border:0; background:transparent; color:inherit; text-align:left; font:inherit; font-weight:650; }
+    .coverage-booking .coverage-cell { font-weight:780; }
+    .coverage-cell:hover,.month-demand-button:hover { background:rgb(32 38 36 / .07); }
+    .coverage-cell[aria-pressed="true"],.month-demand-button[aria-pressed="true"] { box-shadow:inset 0 0 0 2px currentColor; }
+    .coverage-cell:focus-visible,.month-demand-button:focus-visible { outline-offset:-3px; }
+    .calendar-disclosure { margin-top:.6rem; border:1px solid var(--line); border-radius:.4rem; padding:.55rem .75rem; }
+    .calendar-disclosure > summary { font-size:.95rem; font-weight:720; }
+    .calendar-disclosure[open] > summary { margin-bottom:.55rem; }
+    .calendar-selection { border-inline-start:4px solid var(--green); }
+    .calendar-selection.coverage-booking { background:#fff1ef; border-inline-start-color:#a5282c; }
+    .calendar-selection.coverage-release { background:#fff7e0; border-inline-start-color:#946b20; }
+    .calendar-selection .runout-inputs { margin:.65rem 0; }
+    .shipment-label { margin:.6rem 0 .2rem; font-weight:730; }
     .origin-scroll { overflow:auto; margin-top:.55rem; }
     .origin-table { min-width:840px; font-size:.875rem; }
     .origin-table td { white-space:normal; }
@@ -189,7 +194,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
     .runout-lot-list li { padding:.4rem 0; border-top:1px solid var(--line); }
     .runout-lot-list strong { display:block; }
     .runout-lot-list .location-list li { border:0; padding:.1rem 0; }
-    .pool-details .location-list,.coverage-cell .location-list { font-size:.875rem; }
+    .pool-details .location-list,.calendar-selection .location-list { font-size:.875rem; }
     @media (max-width:48rem) { .pool-summary { grid-template-columns:repeat(2,minmax(0,1fr)); } .pool-summary > strong { grid-column:1 / -1; } }
     .sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
     .release-fields { display: grid; gap: .7rem; }
@@ -349,52 +354,20 @@ export const roasteryLabPage = String.raw`<!doctype html>
             <span id="consumptionWindow" class="caption emphasis">Monthly averages over the last 3 completed months</span>
           </summary>
           <div class="card-body">
-            <section>
-              <h2>Monthly consumption</h2>
-              <p id="consumptionNote" class="note" hidden></p>
-              <p id="monthsEmpty" class="note" hidden>No completed months are recorded.</p>
-              <table id="monthsTable" class="table" aria-label="Green coffee consumption by month">
-                <thead><tr><th scope="col">Month</th><th scope="col">Kg</th><th scope="col">Bags</th></tr></thead>
-                <tbody id="monthRows"></tbody>
-              </table>
-              <details id="lastMonth" class="by-coffee" hidden>
-                <summary id="lastMonthTitle">Last month by coffee</summary>
-                <table class="table" aria-labelledby="lastMonthTitle">
-                  <thead><tr><th scope="col">Coffee</th><th scope="col">Kg</th><th scope="col">Bags</th></tr></thead>
-                  <tbody id="lastMonthRows"></tbody>
-                </table>
-              </details>
-            </section>
             <section aria-labelledby="coverageTitle">
-              <div class="coverage-controls"><h2 id="coverageTitle">Green coffee contract calendar</h2><label for="coverageYear">Year <select id="coverageYear" disabled></select></label></div>
-              <div class="coverage-legend"><span><i class="coverage-key contracted" aria-hidden="true"></i>✓ Contract plan</span><span><i class="coverage-key gap" aria-hidden="true"></i>Plan gap</span><span><i class="coverage-key unknown" aria-hidden="true"></i>? Unknown</span><span><i class="coverage-key stock-runout-key" aria-hidden="true"></i>Forecast action</span></div>
-              <p id="coverageAverageNote" class="coverage-average-note"></p>
-              <p id="coverageStatus" class="note" hidden></p>
-              <form id="averageOverwrite" hidden>
-                <fieldset class="demand-controls">
-                  <legend>Average overwrite</legend>
-                  <label class="demand-toggle"><input id="useAverageOverwrite" type="checkbox"> Use my monthly averages</label>
-                  <p class="note">Enter roasted kg per month. A blank uses the three-month Cropster average for that coffee.</p>
-                  <div class="demand-averages">
-                    ${["Liberty", "Rhythm", "OH", "Decaf"].map(name => `<label>${name} <input class="average-input" data-coffee="${name}" aria-describedby="baseline${name}" type="number" min="0" max="${maxAverageKg}" step="any" inputmode="decimal" placeholder="Use average"><small id="baseline${name}"></small></label>`).join("")}
-                  </div>
-                  <div class="demand-actions"><button class="button" type="submit">Apply averages</button><button class="button" id="resetAverageOverwrite" type="button">Reset averages</button></div>
-                  <p id="averageStatus" class="note" role="status"></p>
-                </fieldset>
-              </form>
-              <section id="bookingGaps" aria-labelledby="bookingGapsTitle" class="demand-detail" hidden>
-                <h3 id="bookingGapsTitle">Booking gaps</h3>
-                <p class="note">Starts from Cropster warehouse stock. Early and late estimates use the first and last day of each fixed supplier window. Confirm release and transit time with the supplier.</p>
-                <p id="bookingSourceStatus" class="note"></p>
-                <p id="bookingGapMessage" class="note" hidden></p>
-                <div class="coverage-scroll" tabindex="0" role="region" aria-label="Booking gap priorities">
-                  <table class="table" id="bookingGapTable">
-                    <thead><tr><th scope="col">Coffee</th><th scope="col">Need by</th><th scope="col">Action</th><th scope="col">Green short that month</th></tr></thead>
-                    <tbody id="bookingGapRows"></tbody>
-                  </table>
-                </div>
-              </section>
-              <p class="note" id="monthDemandHint" hidden>Select a month to see roasted demand and adjust its forecast.</p>
+              <div class="coverage-controls"><h2 id="coverageTitle">Green coffee booking calendar</h2><label for="coverageYear">Year <select id="coverageYear" disabled></select></label></div>
+              <p class="note" id="monthDemandHint" hidden>Select a month for roasted demand or an origin cell for shipment details.</p>
+              <div class="coverage-legend">
+                <span><i class="coverage-key coverage-booking" aria-hidden="true"></i>Book coffee</span>
+                <span><i class="coverage-key coverage-release" aria-hidden="true"></i>Check release</span>
+                <span><i class="coverage-key coverage-covered" aria-hidden="true"></i>Covered</span>
+              </div>
+              <p id="coverageEmpty" class="note" hidden>Contract coverage is unavailable.</p>
+              <div id="coverageScroll" class="coverage-scroll" role="region" aria-label="Yearly contract calendar. Scroll to view all coffee lanes." tabindex="0" hidden>
+                <table id="coverageMatrix" class="coverage-matrix" aria-labelledby="coverageTitle">
+                  <thead id="coverageHeaders"></thead><tbody id="coverageMonths"></tbody>
+                </table>
+              </div>
               <section id="monthDemand" class="demand-detail" aria-labelledby="monthDemandTitle" hidden>
                 <h3 id="monthDemandTitle" tabindex="-1"></h3>
                 <p id="monthDemandScenario" class="note"></p>
@@ -410,16 +383,61 @@ export const roasteryLabPage = String.raw`<!doctype html>
                   <p id="monthChangeStatus" class="note" role="status"></p>
                 </form>
               </section>
-              <p id="coverageEmpty" class="note" hidden>Contract coverage is unavailable.</p>
-              <div id="coverageScroll" class="coverage-scroll" role="region" aria-label="Yearly contract calendar. Scroll to view all coffee lanes." tabindex="0" hidden>
-                <table id="coverageMatrix" class="coverage-matrix" aria-labelledby="coverageTitle">
-                  <thead id="coverageHeaders"></thead><tbody id="coverageMonths"></tbody>
+              <section id="coverageSelection" class="demand-detail calendar-selection" aria-labelledby="coverageSelectionTitle" hidden>
+                <h3 id="coverageSelectionTitle" tabindex="-1"></h3>
+                <div id="coverageSelectionBody"></div>
+              </section>
+              <details id="forecastSettings" class="calendar-disclosure" hidden>
+                <summary>Forecast settings</summary>
+                <form id="averageOverwrite">
+                  <fieldset class="demand-controls">
+                    <legend>Average overwrite</legend>
+                    <label class="demand-toggle"><input id="useAverageOverwrite" type="checkbox"> Use my monthly averages</label>
+                    <p class="note">Enter roasted kg per month. A blank uses the three-month Cropster average for that coffee.</p>
+                    <div class="demand-averages">
+                      ${["Liberty", "Rhythm", "OH", "Decaf"].map(name => `<label>${name} <input class="average-input" data-coffee="${name}" aria-describedby="baseline${name}" type="number" min="0" max="${maxAverageKg}" step="any" inputmode="decimal" placeholder="Use average"><small id="baseline${name}"></small></label>`).join("")}
+                    </div>
+                    <div class="demand-actions"><button class="button" type="submit">Apply averages</button><button class="button" id="resetAverageOverwrite" type="button">Reset averages</button></div>
+                    <p id="averageStatus" class="note" role="status"></p>
+                  </fieldset>
+                </form>
+              </details>
+              <details id="bookingGaps" class="calendar-disclosure" hidden>
+                <summary>Next booking and release actions</summary>
+                <p id="bookingGapMessage" class="note" hidden></p>
+                <div class="coverage-scroll" tabindex="0" role="region" aria-label="Next booking and release actions">
+                  <table class="table" id="bookingGapTable">
+                    <thead><tr><th scope="col">Coffee</th><th scope="col">Need by</th><th scope="col">Action</th><th scope="col">Green kg short</th></tr></thead>
+                    <tbody id="bookingGapRows"></tbody>
+                  </table>
+                </div>
+              </details>
+              <details class="calendar-disclosure">
+                <summary>Forecast sources</summary>
+                <p class="note">The forecast uses Cropster stock and demand. Book coffee means there is a shortfall even at the earliest recorded shipment date. Check release means a later shipment could cause a shortfall. A dash means the forecast has no estimate for that month and origin.</p>
+                <p id="bookingSourceStatus" class="note"></p>
+                <p id="coverageAverageNote" class="coverage-average-note"></p>
+                <p id="coverageStatus" class="note" hidden></p>
+                <p id="coverageSource" class="note" hidden></p>
+                <p id="coverageNote" class="note" hidden></p>
+                <a id="coverageLink" class="cropster-link" target="_blank" rel="noopener noreferrer" hidden>Open contract plan</a>
+              </details>
+            </section>
+            <section>
+              <h2>Monthly consumption</h2>
+              <p id="consumptionNote" class="note" hidden></p>
+              <p id="monthsEmpty" class="note" hidden>No completed months are recorded.</p>
+              <table id="monthsTable" class="table" aria-label="Green coffee consumption by month">
+                <thead><tr><th scope="col">Month</th><th scope="col">Kg</th><th scope="col">Bags</th></tr></thead>
+                <tbody id="monthRows"></tbody>
+              </table>
+              <details id="lastMonth" class="by-coffee" hidden>
+                <summary id="lastMonthTitle">Last month by coffee</summary>
+                <table class="table" aria-labelledby="lastMonthTitle">
+                  <thead><tr><th scope="col">Coffee</th><th scope="col">Kg</th><th scope="col">Bags</th></tr></thead>
+                  <tbody id="lastMonthRows"></tbody>
                 </table>
-              </div>
-              <p class="note">Shared plan lanes repeat across blends. Actual coffee figures below list each origin once.</p>
-              <p id="coverageSource" class="note" hidden></p>
-              <p id="coverageNote" class="note" hidden></p>
-              <a id="coverageLink" class="cropster-link" target="_blank" rel="noopener noreferrer" hidden>Open contract plan</a>
+              </details>
             </section>
             <section aria-labelledby="runoutPoolsTitle">
               <h2 id="runoutPoolsTitle">Stock and shipments by lot pool</h2>
@@ -570,6 +588,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
     ${monthlyDemandChange.toString()}
     ${poolDemandRates.toString()}
     ${projectDatedSupply.toString()}
+    ${calendarSupplyState.toString()}
     const uiBuildId = '__BMC_UI_BUILD_ID__';
     const el = id => document.getElementById(id);
     const numbers = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 2 });
@@ -595,6 +614,11 @@ export const roasteryLabPage = String.raw`<!doctype html>
     let consumptionVersion;
     let coverageData = null, coverageYear = null;
     let supplyForecasts = new Map();
+    let selectedCoverageCell = null;
+    const coverageLabels = {
+      booking:'Book coffee', release:'Check release', covered:'Covered', planned:'Plan only',
+      unknown:'—', booked:'Booked', past:'—',
+    };
     let selectedDemandMonth = null, demandBaseline = null, baselineAverages = {}, averageInputsReady = false;
     const averageCoffeeNames = [...blendNames, 'Decaf'];
     const demandScenarioKey = 'bmc-lab-monthly-demand-v1';
@@ -886,6 +910,10 @@ export const roasteryLabPage = String.raw`<!doctype html>
       const later = pool.supply.arrivals.some(item => item.from > period.firstGap);
       return { label:later ? 'Bridge stock' : 'New booking', date:period.firstGap, kg:period.shortageKg };
     }
+    function shortageWeight(kg) {
+      // Avoid displaying an extra kilo caused by floating-point accumulation.
+      return withUnit(Math.max(1, Math.ceil(kg - 0.000001)), 'kg');
+    }
     function nextPoolAction(pool) {
       const months = supplyForecasts.get(pool?.poolId);
       return Object.entries(months || {}).filter(([month]) => month >= coverageData.currentMonth)
@@ -917,8 +945,8 @@ export const roasteryLabPage = String.raw`<!doctype html>
         return [...new Set([first, booking].filter(Boolean))].map(action => ({ pool, ...action }));
       }).sort((a, b) => a.date.localeCompare(b.date));
       el('bookingGapRows').replaceChildren(...entries.map(({ pool, label, date, kg }) =>
-        makeTableRow(pool.profileNames.join(' / '), dateText(date), label, withUnit(Math.ceil(kg), 'kg'))));
-      el('bookingGapTable').hidden = !entries.length;
+        makeTableRow(pool.profileNames.join(' / '), dateText(date), label, shortageWeight(kg))));
+      el('bookingGapTable').parentElement.hidden = !entries.length;
       el('bookingGapMessage').hidden = Boolean(entries.length);
       el('bookingGapMessage').textContent = [...supplyForecasts.values()].some(Boolean)
         ? 'No shortages found in the covered forecast months.' : 'Verified linked stock and consumption are needed for this forecast.';
@@ -928,7 +956,13 @@ export const roasteryLabPage = String.raw`<!doctype html>
       for (const location of Array.isArray(locations) ? locations : []) list.append(node('li', location.name + ' · ' + withUnit(location.kg, 'kg')));
       return list;
     }
-    function poolInputDetails(pool, { lotsOpen = false, month = null } = {}) {
+    function shipmentList(windows) {
+      const list = node('ul', undefined, 'location-list');
+      for (const item of windows) list.append(node('li', [item.supplier, item.grade, withUnit(item.kg, 'kg'),
+        item.from === item.through ? dateText(item.from) : dateText(item.from) + ' to ' + dateText(item.through)].join(' · ')));
+      return list;
+    }
+    function poolInputDetails(pool, { lotsOpen = false } = {}) {
       const root = node('div');
       if (!pool) { root.append(node('p', 'A verified profile-group lot pool is needed for this projection.', 'note')); return root; }
       root.append(node('p', pool.status === 'partial' ? 'Partial coverage · quantity estimate'
@@ -946,22 +980,8 @@ export const roasteryLabPage = String.raw`<!doctype html>
         const item = node('div'); item.append(node('dt', label), node('dd', value)); inputs.append(item);
       }
       root.append(inputs);
-      const period = supplyForecasts.get(pool.poolId)?.[month];
-      if (period) {
-        const action = supplyAction(pool, period);
-        root.append(node('p', 'Green use ' + withUnit(period.demandKg, 'kg') +
-          ' · Month-end stock ' + withUnit(period.earlyClosingKg, 'kg') + ' on earliest release / ' + withUnit(period.lateClosingKg, 'kg') + ' on latest release.', 'note'));
-        if (period.earlyArrivalKg || period.lateArrivalKg) root.append(node('p', 'Incoming ' +
-          withUnit(period.earlyArrivalKg, 'kg') + ' on earliest release / ' + withUnit(period.lateArrivalKg, 'kg') + ' on latest release.', 'note'));
-        if (action) root.append(node('p', action.label + ' by ' + dateText(action.date) + ' · ' + withUnit(Math.ceil(action.kg), 'kg') + ' short this month.', 'note warning'));
-      }
-      const windows = (pool.supply?.arrivals ?? []).filter(item => !month || item.from.slice(0,7) <= month && month <= item.through.slice(0,7));
-      if (windows.length) {
-        const list = node('ul', undefined, 'location-list');
-        for (const item of windows) list.append(node('li', [item.supplier, item.grade, withUnit(item.kg, 'kg'),
-          item.from === item.through ? dateText(item.from) : dateText(item.from) + ' to ' + dateText(item.through), item.source].join(' · ')));
-        root.append(node('p', 'Booked or recorded shipment windows', 'note'), list);
-      }
+      const windows = pool.supply?.arrivals ?? [];
+      if (windows.length) root.append(node('p', 'Recorded shipment windows', 'note'), shipmentList(windows));
       if (!pool.supply && pool.note) root.append(node('p', pool.note, 'note'));
       if (pool.profileNames?.length) root.append(node('p', 'Profile groups · ' + pool.profileNames.join(' · '), 'note'));
       if (pool.profileGroupIds?.length) root.append(node('p', 'Profile-group IDs · ' + pool.profileGroupIds.join(', '), 'note'));
@@ -1057,6 +1077,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
       if (!years.includes(coverageYear)) {
         coverageYear = years.includes(coverageData?.currentYear) ? coverageData.currentYear : years[0] ?? null;
         selectedDemandMonth = null;
+        selectedCoverageCell = null;
       }
       const year = el('coverageYear');
       if ([...year.options].map(option => Number(option.value)).join(',') !== years.join(',')) {
@@ -1068,7 +1089,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
       year.value = coverageYear === null ? '' : String(coverageYear);
     }
     function renderAverageControls(reset = false) {
-      el('averageOverwrite').hidden = !demandBaseline;
+      el('forecastSettings').hidden = !demandBaseline;
       if (!demandBaseline) return;
       for (const input of el('averageOverwrite').querySelectorAll('.average-input')) {
         const name = input.dataset.coffee;
@@ -1083,7 +1104,6 @@ export const roasteryLabPage = String.raw`<!doctype html>
       const month = selectedDemandMonth;
       const available = Boolean(month && demandBaseline);
       el('monthDemand').hidden = !available;
-      el('monthDemandHint').hidden = available || !coverageData?.groups?.length;
       if (!available) return;
       const historical = month < coverageData.currentMonth;
       const change = historical ? 0 : monthlyDemandChange(month, demandScenario.months);
@@ -1112,13 +1132,16 @@ export const roasteryLabPage = String.raw`<!doctype html>
         el('monthChangeStatus').textContent = '';
       }
     }
-    function selectDemandMonth(month) {
-      selectedDemandMonth = month;
-      for (const button of el('coverageMonths').querySelectorAll('.month-demand-button')) {
-        button.setAttribute('aria-pressed', String(button.dataset.demandMonth === month));
+    function showCalendarSelection(headingId) {
+      for (const button of el('coverageMonths').querySelectorAll('button')) {
+        const pressed = button.dataset.demandMonth !== undefined
+          ? button.dataset.demandMonth === selectedDemandMonth
+          : button.dataset.coverageKey === selectedCoverageCell?.key;
+        button.setAttribute('aria-pressed', String(pressed));
       }
       renderMonthDemand();
-      const heading = el('monthDemandTitle');
+      renderCoverageSelection();
+      const heading = el(headingId);
       heading.focus({ preventScroll:true });
       heading.scrollIntoView({ block:'nearest' });
     }
@@ -1130,6 +1153,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
       renderAverageControls(resetAverage);
       renderCoverageCalendar();
       renderMonthDemand(resetMonth);
+      renderCoverageSelection();
       renderRunoutPools(coverageData?.runoutPools);
       el(statusId).textContent = message + (saved ? '' : ' Saved for this visit only.');
     }
@@ -1141,22 +1165,89 @@ export const roasteryLabPage = String.raw`<!doctype html>
       else demandScenario.months[month] = change;
       updateDemandProjection('monthChangeStatus', reset ? 'Month reset.' : 'Month updated.', { resetMonth:true });
     }
-    function renderCoverageCalendar() {
-      const groups = (coverageData?.groups || []).filter(group => Array.isArray(group.columns) && group.columns.length);
-      const columns = groups.flatMap(group => group.columns.map(column => ({ ...column, group: group.name })));
-      const available = Number.isInteger(coverageYear) && columns.length > 0;
-      el('coverageScroll').hidden = !available;
-      el('coverageEmpty').hidden = available;
-      if (!available) {
-        el('coverageHeaders').replaceChildren();
-        el('coverageMonths').replaceChildren();
+    function originLabel(column) {
+      return column.label || column.coffee || 'Origin unavailable';
+    }
+    function coverageCellData(column, month) {
+      const plan = column.cells?.find(cell => cell.month === month);
+      const period = supplyForecasts.get(column.runout?.poolId)?.[month];
+      const state = calendarSupplyState(period, plan?.state, month < coverageData.currentMonth);
+      const action = state === 'booking' || state === 'release' ? supplyAction(column.runout, period) : null;
+      return { plan, period, state, action };
+    }
+    function renderCoverageSelection() {
+      const panel = el('coverageSelection');
+      const { month, columnId } = selectedCoverageCell ?? {};
+      const group = coverageData?.groups?.find(group => group.columns.some(column => column.id === columnId));
+      const column = group?.columns.find(column => column.id === columnId);
+      panel.hidden = !column;
+      const body = el('coverageSelectionBody');
+      if (!column) {
+        el('coverageSelectionTitle').textContent = '';
+        body.replaceChildren();
         return;
       }
-      const left = el('coverageScroll').scrollLeft, top = el('coverageScroll').scrollTop;
-      const open = new Set([...el('coverageMonths').querySelectorAll('details[open]')].map(item => item.dataset.coverageKey));
-      const lotsOpen = new Set([...el('coverageMonths').querySelectorAll('details.runout-lots[open]')].map(item => item.dataset.poolId));
-      const focused = document.activeElement?.closest('.coverage-cell')?.dataset.coverageKey;
-      const focusedMonth = document.activeElement?.closest('.month-demand-button')?.dataset.demandMonth;
+      const { plan, period, state, action } = coverageCellData(column, month);
+      panel.className = 'demand-detail calendar-selection coverage-' + state;
+      el('coverageSelectionTitle').textContent = monthText(month) + ' · ' + group.name + ' · ' + originLabel(column);
+      const messages = {
+        covered:'Forecast stock covers demand this month.',
+        planned:'A contract is listed. There is insufficient data to confirm stock coverage.',
+        unknown:'Stock coverage could not be calculated for this month.',
+        booked:'The contract plan shows a booking for this past month.',
+        past:'This month has passed.',
+      };
+      let message = messages[state];
+      if (state === 'booking') {
+        message = 'Book ' + shortageWeight(action.kg) + ' by ' + dateText(action.date) + '.';
+        if (action.label === 'Bridge stock') message += ' This covers the gap before the next shipment.';
+      } else if (state === 'release') {
+        message = 'Confirm release by ' + dateText(action.date) + '. A later release could leave ' +
+          shortageWeight(action.kg) + ' short.';
+      }
+      body.replaceChildren(node('p', message));
+      if (period && month >= coverageData.currentMonth) {
+        const quantities = node('dl', undefined, 'runout-inputs');
+        for (const [label, kg] of [
+          [month === coverageData.currentMonth ? 'Green use remaining' : 'Forecast green use', period.demandKg],
+          ['Month-end stock · earliest release', period.earlyClosingKg],
+        ]) {
+          const item = node('div');
+          item.append(node('dt', label), node('dd', withUnit(kg, 'kg')));
+          quantities.append(item);
+        }
+        body.append(quantities);
+      }
+      if (month >= coverageData.currentMonth) {
+        const shipments = column.runout?.supply?.arrivals ?? [];
+        const windows = shipments.filter(item => item.from.slice(0, 7) <= month && month <= item.through.slice(0, 7));
+        const next = shipments.find(item => item.from.slice(0, 7) > month);
+        if (windows.length) body.append(node('div', 'Shipment windows', 'shipment-label'), shipmentList(windows));
+        if (next) body.append(node('div', 'Next shipment window', 'shipment-label'), shipmentList([next]));
+        if (!windows.length && !next) body.append(node('p', 'No upcoming shipment dates are recorded for this origin.', 'note'));
+      }
+      if (plan?.text || plan?.sourceCell) {
+        const details = node('details', undefined, 'calendar-disclosure');
+        details.append(node('summary', 'Contract plan notes'));
+        if (plan.text) details.append(node('p', plan.text));
+        if (plan.sourceCell) details.append(node('p', 'Source cell ' + plan.sourceCell, 'note'));
+        body.append(details);
+      }
+    }
+    function renderCoverageCalendar() {
+      const groups = (coverageData?.groups || []).filter(group => Array.isArray(group.columns) && group.columns.length);
+      const available = Number.isInteger(coverageYear) && groups.length > 0;
+      const scroll = el('coverageScroll'), months = el('coverageMonths');
+      scroll.hidden = !available;
+      el('coverageEmpty').hidden = available;
+      el('monthDemandHint').hidden = !available;
+      if (!available) {
+        el('coverageHeaders').replaceChildren();
+        months.replaceChildren();
+        return;
+      }
+      const left = scroll.scrollLeft, top = scroll.scrollTop;
+      const focused = document.activeElement?.dataset;
       const groupRow = node('tr', undefined, 'coverage-group');
       const monthHeader = node('th', 'Month', 'month-corner');
       monthHeader.scope = 'col'; monthHeader.rowSpan = 2;
@@ -1167,87 +1258,79 @@ export const roasteryLabPage = String.raw`<!doctype html>
         header.scope = 'colgroup'; header.colSpan = group.columns.length;
         groupRow.append(header);
         group.columns.forEach((column, index) => {
-          const last = index === group.columns.length - 1;
-          const fullLabel = column.label || 'Origin unavailable';
+          const fullLabel = originLabel(column);
           const shortLabel = fullLabel.replace(/\s*\([^)]*\)/g, '').trim() || fullLabel;
-          const origin = node('th', shortLabel, last ? 'group-end' : '');
+          const origin = node('th', shortLabel, index === group.columns.length - 1 ? 'group-end' : '');
           origin.scope = 'col';
-          const action = nextPoolAction(column.runout);
-          origin.title = [fullLabel, column.rateLabel, action && action.label + ' · ' + dateText(action.date), column.sourceColumn && 'Source column ' + column.sourceColumn].filter(Boolean).join(' · ');
-          const average = node('span', format(column.runout?.twoMonthAverageKg) + ' kg/mo', 'coverage-average');
-          average.title = 'Two-month average pooled green use across verified related lots and profiles.';
-          origin.append(average);
-          if (column.coverageThrough) origin.append(node('span', 'Plan through ' + (monthText(column.coverageThrough) || column.coverageThrough), 'coverage-rate'));
-          if (action) origin.append(node('span', action.label + ' ' + dateText(action.date), 'coverage-rate'));
+          origin.title = fullLabel;
+          const kg = column.runout?.twoMonthAverageKg;
+          if (Number.isFinite(kg)) {
+            const average = node('span', withUnit(kg, 'kg/mo'), 'coverage-average');
+            average.title = 'Two-month average green use';
+            average.setAttribute('aria-label', withUnit(kg, 'kg per month') + ' average green use over two months');
+            origin.append(average);
+          }
           originRow.append(origin);
         });
       }
+      const monthAbbrev = new Intl.DateTimeFormat('en-AU', { timeZone:'UTC', month:'short' });
       const rows = [];
       for (let index = 1; index <= 12; index++) {
         const month = coverageYear + '-' + String(index).padStart(2, '0');
         const current = month === coverageData.currentMonth;
         const row = node('tr', undefined, current ? 'coverage-current' : '');
-        const label = new Intl.DateTimeFormat('en-AU', { timeZone: 'UTC', month: 'short' }).format(new Date(month + '-01T12:00:00Z'));
         const header = node('th');
         header.scope = 'row';
-        const monthButton = node('button', label, 'month-demand-button');
+        if (current) header.setAttribute('aria-current', 'date');
+        const monthButton = node('button', monthAbbrev.format(new Date(month + '-01T12:00:00Z')), 'month-demand-button');
         monthButton.type = 'button';
         monthButton.dataset.demandMonth = month;
         const change = month >= coverageData.currentMonth ? monthlyDemandChange(month, demandScenario.months) : 0;
-        monthButton.setAttribute('aria-label', 'Show roasted demand for ' + monthText(month) + (change ? ', ' + changeLabel(change) : ''));
+        if (current || change) monthButton.append(node('small', [current && 'Current', change && changeLabel(change)].filter(Boolean).join(' · ')));
         monthButton.setAttribute('aria-controls', 'monthDemand');
         monthButton.setAttribute('aria-pressed', String(selectedDemandMonth === month));
-        monthButton.addEventListener('click', () => selectDemandMonth(month));
-        header.append(monthButton);
-        if (change) header.append(node('small', changeLabel(change)));
-        if (current) { header.append(node('small', 'Current')); header.setAttribute('aria-current', 'date'); }
-        row.append(header);
-        for (const group of groups) group.columns.forEach((column, columnIndex) => {
-          const cell = column.cells?.find(cell => cell.month === month);
-          const state = ['contracted', 'gap'].includes(cell?.state) ? cell.state : 'unknown';
-          const stateLabel = state === 'contracted' ? 'Contracted' : state === 'gap' ? 'Uncontracted gap' : 'Unknown coverage';
-          const period = supplyForecasts.get(column.runout?.poolId)?.[month];
-          const action = month >= coverageData.currentMonth ? supplyAction(column.runout, period) : null;
-          const prefix = state === 'contracted' ? '✓ ' : state === 'gap' ? 'Gap · ' : '? ';
-          const display = cell?.text?.trim() || (state === 'contracted' ? 'Contracted' : state === 'gap' ? 'No contract' : 'Unknown');
-          const td = node('td', undefined, state + (action ? ' stock-runout' : '') + (columnIndex === group.columns.length - 1 ? ' group-end' : ''));
-          const details = node('details', undefined, 'coverage-cell');
-          details.dataset.coverageKey = column.id + '-' + month;
-          details.open = open.has(details.dataset.coverageKey);
-          const summary = node('summary');
-          summary.append(node('span', prefix + display));
-          if (action) {
-            const badge = node('span', action.label, 'stock-runout-badge');
-            badge.setAttribute('aria-hidden', 'true');
-            summary.append(badge);
-          }
-          if (period && month >= coverageData.currentMonth) summary.append(node('small', withUnit(period.earlyClosingKg, 'kg') + ' left on early release'));
-          summary.setAttribute('aria-label', label + ' ' + coverageYear + ', ' + group.name + ', ' + (column.label || 'Origin unavailable') + '. ' + stateLabel + '. ' +
-            (action ? action.label + ' by ' + dateText(action.date) + '. ' : '') + display);
-          summary.title = stateLabel + ' · ' + display + (action ? ' · ' + action.label : '');
-          details.append(summary, node('p', stateLabel), node('p', cell?.text || 'No further plan details are recorded.'));
-          details.append(node('p', 'Plan origin · ' + (column.label || 'Origin unavailable')));
-          if (column.rateLabel) details.append(node('p', 'Plan rate · ' + column.rateLabel));
-          if (column.coffee) details.append(node('p', 'Current recipe coffee · ' + column.coffee));
-          let populated = false;
-          const populate = () => {
-            if (populated || !details.open) return;
-            populated = true;
-            details.append(poolInputDetails(column.runout, { lotsOpen: lotsOpen.has(column.runout?.poolId), month }));
-          };
-          details.addEventListener('toggle', populate);
-          populate();
-          if (cell?.sourceCell) details.append(node('p', 'Source cell ' + cell.sourceCell));
-          td.append(details); row.append(td);
+        monthButton.disabled = !demandBaseline;
+        monthButton.addEventListener('click', () => {
+          selectedDemandMonth = month;
+          selectedCoverageCell = null;
+          showCalendarSelection('monthDemandTitle');
         });
+        header.append(monthButton);
+        row.append(header);
+        let needsBooking = false;
+        for (const group of groups) group.columns.forEach((column, columnIndex) => {
+          const { state, action } = coverageCellData(column, month);
+          const text = coverageLabels[state];
+          const td = node('td', undefined, 'coverage-' + state + (columnIndex === group.columns.length - 1 ? ' group-end' : ''));
+          const button = node('button', text, 'coverage-cell');
+          const key = column.id + '-' + month;
+          button.type = 'button';
+          button.dataset.coverageKey = key;
+          button.setAttribute('aria-controls', 'coverageSelection');
+          button.setAttribute('aria-pressed', String(key === selectedCoverageCell?.key));
+          const shortage = state === 'booking' ? shortageWeight(action.kg) : '';
+          const announcement = state === 'past' ? 'Past month' : state === 'unknown' ? 'Forecast unavailable' : text;
+          button.setAttribute('aria-label', [monthText(month), group.name, originLabel(column), announcement, shortage].filter(Boolean).join(' · '));
+          if (shortage) { button.append(node('small', shortage)); needsBooking = true; }
+          button.addEventListener('click', () => {
+            selectedCoverageCell = { key, columnId:column.id, month };
+            selectedDemandMonth = null;
+            showCalendarSelection('coverageSelectionTitle');
+          });
+          td.append(button);
+          row.append(td);
+        });
+        if (needsBooking) header.classList.add('coverage-month-needs-booking');
+        monthButton.setAttribute('aria-label', 'Show roasted demand for ' + monthText(month) +
+          (change ? ', ' + changeLabel(change) : '') + (needsBooking ? ', booking needed' : ''));
         rows.push(row);
       }
       el('coverageHeaders').replaceChildren(groupRow, originRow);
-      el('coverageMonths').replaceChildren(...rows);
-      el('coverageScroll').scrollLeft = left;
-      el('coverageScroll').scrollTop = top;
-      if (focused) [...el('coverageMonths').querySelectorAll('.coverage-cell')].find(item => item.dataset.coverageKey === focused)?.querySelector('summary')?.focus({ preventScroll: true });
-      if (focusedMonth) [...el('coverageMonths').querySelectorAll('.month-demand-button')].find(item => item.dataset.demandMonth === focusedMonth)?.focus({ preventScroll:true });
+      months.replaceChildren(...rows);
+      scroll.scrollLeft = left;
+      scroll.scrollTop = top;
+      if (focused?.coverageKey || focused?.demandMonth) [...months.querySelectorAll('button')].find(button =>
+        focused.coverageKey ? button.dataset.coverageKey === focused.coverageKey : button.dataset.demandMonth === focused.demandMonth)?.focus({ preventScroll:true });
     }
     function renderCoverage(coverage, consumption) {
       coverageData = coverage || {};
@@ -1260,6 +1343,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
       renderAverageControls();
       renderCoverageCalendar();
       renderMonthDemand();
+      renderCoverageSelection();
       el('coverageStatus').textContent = coverageData.status === 'unavailable' ? 'Contract plan unavailable. Missing coverage appears in grey.'
         : coverageData.status === 'partial' ? 'Partial coverage · check the source notes.' : '';
       el('coverageStatus').hidden = !el('coverageStatus').textContent;
@@ -1650,6 +1734,8 @@ export const roasteryLabPage = String.raw`<!doctype html>
       coverageYear = null;
       supplyForecasts = new Map();
       selectedDemandMonth = null;
+      selectedCoverageCell = null;
+      renderCoverageSelection();
       demandBaseline = null;
       baselineAverages = {};
       averageInputsReady = false;
@@ -1770,8 +1856,10 @@ export const roasteryLabPage = String.raw`<!doctype html>
       if (![...event.target.options].some(option => Number(option.value) === year)) return;
       coverageYear = year;
       selectedDemandMonth = null;
+      selectedCoverageCell = null;
       renderCoverageCalendar();
       renderMonthDemand();
+      renderCoverageSelection();
     });
     el('monthDemandForm').addEventListener('submit', event => {
       event.preventDefault();
