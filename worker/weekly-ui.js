@@ -79,6 +79,11 @@ export const weeklyPage = String.raw`<!doctype html>
     .light-house-period { grid-area: period; color: var(--muted); font-size: .83rem; font-variant-numeric: tabular-nums; }
     .light-house .status-flag { margin-top: .25rem; }
     .light-house-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 2rem; }
+    .light-house-orders { margin-top: .85rem; padding-top: .7rem; border-top: 1px solid var(--line); color: var(--muted); font-size: .82rem; line-height: 1.5; }
+    .light-house-order-total { margin: 0; font-weight: 700; }
+    .light-house-clients { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .25rem 1.25rem; list-style: none; margin: .35rem 0 0; padding: 0; }
+    .light-house-clients li { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; overflow-wrap: anywhere; }
+    .light-house-clients li span:last-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
     @media (max-width: 42rem) {
       .meeting-card.light-house summary { grid-template-columns: 1fr; grid-template-areas: "heading" "total" "gauge" "period"; gap: .85rem; }
       .light-house-details { grid-template-columns: 1fr; }
@@ -366,6 +371,10 @@ export const weeklyPage = String.raw`<!doctype html>
             </section>
           </div>
           <p id="lightHouseEmpty" class="detail-note" hidden></p>
+          <div id="lightHouseOrders" class="light-house-orders" hidden>
+            <p id="lightHouseOrderTotal" class="light-house-order-total"></p>
+            <ul id="lightHouseClients" class="light-house-clients" role="list" aria-label="Clients who placed orders" hidden></ul>
+          </div>
           <p id="lightHouseSource" class="source-note" hidden></p>
         </div>
       </details>
@@ -1164,6 +1173,25 @@ export const weeklyPage = String.raw`<!doctype html>
       }
       el('lightHouseDetails').hidden = rows.length === 0;
       showText('lightHouseEmpty', known && !rows.length && !reading.reviewCount ? 'No confirmed coffee orders for this window.' : '');
+      const orderCountKnown = Number.isInteger(reading.orderCount);
+      const clients = orderCountKnown ? [...reading.clients] : [];
+      if (orderCountKnown && reading.unnamedOrderCount) {
+        clients.push({ name:'Client name unavailable', orderCount:reading.unnamedOrderCount });
+      }
+      el('lightHouseOrders').hidden = !orderCountKnown && !reading.asOf;
+      set('lightHouseOrderTotal', orderCountKnown ? plural(reading.orderCount, 'confirmed order') + ' received' :
+        reading.asOf ? 'Order count and clients are unavailable for this saved reading.' : '');
+      const clientList = el('lightHouseClients');
+      clientList.replaceChildren(...clients.map(client => {
+        const item = document.createElement('li');
+        const name = document.createElement('span');
+        const count = document.createElement('span');
+        name.textContent = client.name;
+        count.textContent = plural(client.orderCount, 'order');
+        item.append(name, count);
+        return item;
+      }));
+      clientList.hidden = clients.length === 0;
       const stamp = formatTimestamp(reading.asOf);
       showText('lightHouseSource', stamp ? 'Ordermentum · Updated ' + stamp + ' Sydney time' : '');
     }
@@ -1369,6 +1397,7 @@ export const weeklyPage = String.raw`<!doctype html>
       el('expensesCaptureSave').disabled = false;
       el('expensesCaptureSave').textContent = 'Save verified reading';
       clearWeekNotes();
+      renderLightHouse();
       el('sourceList').replaceChildren();
       el('stockCategories').replaceChildren();
       el('completedClientsRows').replaceChildren();

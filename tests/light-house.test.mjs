@@ -52,11 +52,15 @@ test("only GET reads are issued, cutoff is validated, and the closing snapshot i
   t.after(() => DB.close());
   const env = { DB, ORDERMENTUM_API_KEY:"test-only-key", ORDERMENTUM_SUPPLIER_ID:supplierId };
   const queued = [
-    order("placed", "2026-12-10T19:00:00Z", "Placed", [line("LIB250", liberty.name, 3)], { status:"Unpaid", retailerName:"private fixture" }),
-    order("pending", "2026-12-11T01:00:00Z", "Draft", [line("LIB250", liberty.name, 20)]),
-    order("cancelled", "2026-12-11T01:00:00Z", "Placed", [line("RHYTHM1", rhythm.name, 12)], { cancelled:true }),
+    order("placed", "2026-12-10T19:00:00Z", "Placed", [line("LIB250", liberty.name, 3)], {
+      status:"Unpaid", retailerName:"Zebra Café", retailerId:"fixture-venue-zebra", buyerEmail:"private@example.test",
+    }),
+    order("extra", "2026-12-10T23:00:00Z", "Placed", [], { retailerName:"  Zebra Café  ", retailerId:"fixture-venue-zebra" }),
+    order("unnamed", "2026-12-10T23:30:00Z", "Placed"),
+    order("pending", "2026-12-11T01:00:00Z", "Draft", [line("LIB250", liberty.name, 20)], { retailerName:"Draft Café" }),
+    order("cancelled", "2026-12-11T01:00:00Z", "Placed", [line("RHYTHM1", rhythm.name, 12)], { cancelled:true, retailerName:"Cancelled Café" }),
     order("too early", "2026-12-10T18:59:59.999Z", "Placed", [line("RHYTHM1", rhythm.name, 10)]),
-    order("late Tuesday", "2026-12-15T12:59:59.999Z", "Placed", [line("RHYTHM1", rhythm.name, 1)], { status:"Paid" }),
+    order("late Tuesday", "2026-12-15T12:59:59.999Z", "Placed", [line("RHYTHM1", rhythm.name, 1)], { status:"Paid", retailerName:"Acacia Café" }),
     order("Wednesday", "2026-12-15T13:00:00Z", "Placed", [line("RHYTHM1", rhythm.name, 100)]),
   ];
   const calls = [];
@@ -73,14 +77,17 @@ test("only GET reads are issued, cutoff is validated, and the closing snapshot i
     const pageNo = Number(url.searchParams.get("pageNo"));
     const orders = url.pathname === "/v2/orders";
     if (orders) assert.equal(url.searchParams.get("includeLines"),"true");
-    const data = orders ? queued.slice(pageNo === 1 ? 0 : 3, pageNo === 1 ? 3 : 6) : [liberty, rhythm];
-    return Response.json({ data, meta:{pageNo, totalPages:orders ? 2 : 1, totalResults:orders ? 6 : 2} });
+    const data = orders ? queued.slice(pageNo === 1 ? 0 : 4, pageNo === 1 ? 4 : 8) : [liberty, rhythm];
+    return Response.json({ data, meta:{pageNo, totalPages:orders ? 2 : 1, totalResults:orders ? queued.length : 2} });
   };
   const refresh = (time, options) => readLightHouse({env, fetcher, now:new Date(time), ...options});
   const first = await refresh("2026-12-11T00:00:00Z");
   assert.equal(first.libertyKg, .75);
   assert.equal(first.rhythmKg, 0);
-  assert.doesNotMatch(JSON.stringify(first), /test-only-key|private fixture/);
+  assert.equal(first.orderCount, 3);
+  assert.deepEqual(first.clients, [{ name:"Zebra Café", orderCount:2 }]);
+  assert.equal(first.unnamedOrderCount, 1);
+  assert.doesNotMatch(JSON.stringify(first), /test-only-key|fixture-venue-zebra|private@example\.test|Draft Café|Cancelled Café/);
   assert.equal(calls.length,3);
   await refresh("2026-12-11T00:48:00Z");
   assert.equal(calls.length,3);
@@ -88,10 +95,13 @@ test("only GET reads are issued, cutoff is validated, and the closing snapshot i
   const stale = await refresh("2026-12-11T01:00:00Z");
   assert.equal(stale.status, "stale");
   assert.equal(stale.libertyKg, .75);
+  assert.deepEqual(stale.clients, first.clients);
   fail = false;
   const final = await refresh("2026-12-15T13:04:00Z");
   assert.equal(final.rhythmKg, 1);
   assert.equal(final.status, "archive");
+  assert.equal(final.orderCount, 4);
+  assert.deepEqual(final.clients, [{ name:"Acacia Café", orderCount:1 }, { name:"Zebra Café", orderCount:2 }]);
   assert.equal(calls.at(-2).searchParams.get("createdAt[lte]"),"2026-12-15T12:59:59.999Z");
   const finishedCalls = calls.length;
   assert.deepEqual(await refresh("2026-12-17T02:00:00Z", {fresh:true}), final);
@@ -99,5 +109,28 @@ test("only GET reads are issued, cutoff is validated, and the closing snapshot i
   const next = await refresh("2026-12-17T19:00:00Z");
   assert.equal(next.openedOn,"2026-12-18");
   assert.equal(next.coffeeKg,0);
+  assert.equal(next.orderCount,0);
+  assert.deepEqual(next.clients,[]);
   assert.equal(calls.length,finishedCalls+2);
+});
+
+test("a current cached reading from before client counts refreshes in the same hour", async t => {
+  const DB = localDatabase(":memory:");
+  t.after(() => DB.close());
+  const captured = Date.parse("2026-12-11T00:05:00Z");
+  const oldReading = { libertyKg:2, rhythmKg:3, coffeeKg:5, rows:[], reviewCount:0 };
+  await DB.prepare("INSERT INTO dashboard_light_house_readings (opened_on, attempted_at, captured_at, payload_json) VALUES (?, ?, ?, ?)")
+    .bind("2026-12-11", captured, captured, JSON.stringify(oldReading)).run();
+  let requests = 0;
+  const result = await readLightHouse({
+    env:{ DB, ORDERMENTUM_API_KEY:"test-only-key", ORDERMENTUM_SUPPLIER_ID:supplierId },
+    now:new Date("2026-12-11T00:08:00Z"),
+    fetcher:async () => {
+      requests++;
+      return Response.json({ data:[], meta:{ pageNo:1, totalPages:0, totalResults:0 } });
+    },
+  });
+  assert.equal(requests,1);
+  assert.equal(result.orderCount,0);
+  assert.deepEqual(result.clients,[]);
 });

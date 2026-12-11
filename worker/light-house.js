@@ -109,6 +109,27 @@ export function summarizeCoffeeOrders(orders, products) {
     coffeeKg:kg(rows.reduce((sum, row) => sum + row.kg, 0)), rows, reviewCount };
 }
 
+function summarizeOrderClients(orders) {
+  const venues = new Map();
+  for (const order of orders) {
+    const name = compact(order.retailerName);
+    const retailerId = compact(order.retailerId);
+    const key = retailerId ? "id:" + retailerId : "name:" + name.toLowerCase();
+    const client = venues.get(key) ?? { name:"", orderCount:0 };
+    if (name && !client.name) client.name = name;
+    client.orderCount++;
+    venues.set(key, client);
+  }
+  const clients = [];
+  let unnamedOrderCount = 0;
+  for (const client of venues.values()) {
+    if (client.name) clients.push(client);
+    else unnamedOrderCount += client.orderCount;
+  }
+  clients.sort((a, b) => a.name.localeCompare(b.name, "en-AU"));
+  return { orderCount:orders.length, clients, unnamedOrderCount };
+}
+
 async function list(path, filters, env, fetcher) {
   const result = [];
   let totalPages;
@@ -149,7 +170,7 @@ async function fetchReading(window, now, env, fetcher) {
   });
   const products = confirmed.length ? await list("/v2/products", {}, env, fetcher) : [];
   if (products.some(product => product.supplierId !== env.ORDERMENTUM_SUPPLIER_ID)) throw new Error("Ordermentum returned an unverified product.");
-  return summarizeCoffeeOrders(confirmed, products);
+  return { ...summarizeCoffeeOrders(confirmed, products), ...summarizeOrderClients(confirmed) };
 }
 
 function metric(window, status, note, snapshot = null) {
@@ -157,6 +178,7 @@ function metric(window, status, note, snapshot = null) {
     openedOn:window.openedOn, endsOn:window.endsOn,
     asOf:snapshot ? new Date(snapshot.captured_at).toISOString() : null,
     status, note, libertyKg:null, rhythmKg:null, coffeeKg:null, rows:[], reviewCount:0,
+    orderCount:null, clients:[], unnamedOrderCount:0,
     ...(snapshot ? JSON.parse(snapshot.payload_json) : {}),
   };
 }
@@ -174,7 +196,11 @@ export async function readLightHouse({ env, now = new Date(), historicalMonday =
   try {
     row = await read();
     if (historicalMonday && !row?.payload_json) return metric(window, "unavailable", "No saved Ordermentum reading for this window.");
-    const target = closed ? window.end : fresh ? time : Math.floor(time / hour) * hour;
+    let target = closed ? window.end : fresh ? time : Math.floor(time / hour) * hour;
+    if (!closed && !historicalMonday && row?.captured_at >= target && JSON.parse(row.payload_json).orderCount == null) {
+      // A saved reading from before client counts were collected can refresh this hour.
+      target = row.captured_at + 1;
+    }
     if (!historicalMonday && !(row?.captured_at >= target)) {
       const reserved = await db.prepare(`INSERT INTO dashboard_light_house_readings (opened_on, attempted_at) VALUES (?, ?)
         ON CONFLICT(opened_on) DO UPDATE SET attempted_at=excluded.attempted_at
