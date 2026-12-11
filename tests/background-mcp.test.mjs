@@ -9,11 +9,31 @@ const make = (method, params, owner, id = 1) => new Request('https://dashboard.t
 test('background source tools disclose only tool metadata until the trusted Sites owner identity is present', async () => {
   const coordinate = () => assert.fail('Other viewers must never start the source reader');
   const listed = await handleDashboardMcp(make('tools/list'),{}, {coordinate,now});
-  assert.deepEqual((await listed.json()).result.tools.map(tool=>tool.name),['refresh_dashboard_sources','check_dashboard_sync','save_verified_roast_tally','audit_dashboard_sync']);
+  assert.deepEqual((await listed.json()).result.tools.map(tool=>tool.name),['refresh_dashboard_sources','check_dashboard_sync','save_verified_roast_tally','audit_dashboard_sync','refresh_light_house']);
   for (const owner of [undefined,'someone@example.com']) {
     const reply = await handleDashboardMcp(make('tools/call',{name:'refresh_dashboard_sources',arguments:{}},owner),{}, {coordinate,now});
     assert.equal(reply.status,403);
   }
+});
+
+test('Light House has an owner-only refresh that returns only freshness and the window', async () => {
+  const env = {privateKey:'PRIVATE_FIXTURE'};
+  let reads = 0;
+  const readOrdermentum = async options => {
+    reads++;
+    assert.deepEqual(options,{env,now});
+    return {status:'live',asOf:now.toISOString(),openedOn:'2026-11-20',endsOn:'2026-11-24',libertyKg:123,rows:[{kg:123}]};
+  };
+  const run = (email,args = {}) => handleDashboardMcp(make('tools/call',{name:'refresh_light_house',arguments:args},email),env,{
+    now, readOrdermentum, coordinate:() => assert.fail('Light House must not refresh other feeds'),
+  });
+  assert.equal((await run(undefined)).status,403);
+  assert.ok((await (await run('2johnou@gmail.com',{start:'2026-11-01'})).json()).error);
+  assert.equal(reads,0);
+  const value = await (await run('2johnou@gmail.com')).json();
+  assert.deepEqual(value.result.structuredContent,{status:'live',asOf:now.toISOString(),openedOn:'2026-11-20',endsOn:'2026-11-24'});
+  assert.equal(reads,1);
+  assert.doesNotMatch(JSON.stringify(value),/libertyKg|PRIVATE_FIXTURE/);
 });
 
 test('owner background calls share the current-week coordinator and strip unexpected business fields', async () => {

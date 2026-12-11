@@ -2,6 +2,7 @@ import { auditCropsterSync, cropsterAuditTool } from './cropster-sync-audit.js';
 import { coordinateDashboardSync } from './source-coordinator.js';
 import { dispatchCropsterWorker } from './github-cropster.js';
 import { readHourlyFeedCheck, syncHourlyFeeds } from './hourly-feeds.js';
+import { readLightHouse } from './light-house.js';
 import { privateTallyTool, saveVerifiedTally } from './private-tally.js';
 import { dashboardWeek, validDate, mondayOf } from './metrics.js';
 
@@ -14,6 +15,12 @@ const plain = value => value && typeof value === 'object' && !Array.isArray(valu
 const response = (value, status = 200) => Response.json(value, {status, headers: {
   'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
 }});
+const lightHouseTool = {
+  name: 'refresh_light_house',
+  description: 'Refresh only the Light House Ordermentum aggregate with read-only API requests. Saves the current Sydney window reading and returns freshness only. Owner only.',
+  inputSchema: {type:'object', properties:{}, additionalProperties:false},
+  annotations: {readOnlyHint:false, destructiveHint:false, idempotentHint:true, openWorldHint:true},
+};
 const tools = [
   {name: 'refresh_dashboard_sources', description: 'Check the dashboard feeds and start or join this hour’s Cropster website capture. Returns per-source status and cloud runner progress without business figures. Only the dashboard owner can run this tool.',
     inputSchema: {type:'object', properties:{}, additionalProperties:false},
@@ -21,7 +28,7 @@ const tools = [
   {name: 'check_dashboard_sync', description: 'Advance and check a saved dashboard update. Reuse its jobId and weekStart until status is complete or failed. Completed results remain available after the temporary reader record expires. Returns progress and per-source status without business figures.',
     inputSchema: {type:'object', properties:{jobId:{type:'string', pattern:uuid.source}, weekStart:{type:'string', pattern:'^20[0-9]{2}-[0-9]{2}-[0-9]{2}$'}}, required:['jobId'], additionalProperties:false},
     annotations: {readOnlyHint:false, destructiveHint:false, idempotentHint:true, openWorldHint:true}},
-  privateTallyTool, cropsterAuditTool,
+  privateTallyTool, cropsterAuditTool, lightHouseTool,
 ];
 
 async function inputJson(request) {
@@ -44,7 +51,7 @@ async function inputJson(request) {
 }
 
 const sourceNames = new Set(['demand','production','monday','previous-production','green','stocktake','dispatch','expenses',
-  'lab-inventory','lab-recipes','lab-use','lab-loss','planning','coffee-c','qa-releases','packing','weather']);
+  'lab-inventory','lab-recipes','lab-use','lab-loss','planning','coffee-c','qa-releases','packing','weather','light-house']);
 const sourceStates = new Set(['updated','failed','partial','stale','awaiting-data','pending','archive','saved','not-connected']);
 
 function metadata(value) {
@@ -66,7 +73,10 @@ function metadata(value) {
   return result;
 }
 
-export async function handleDashboardMcp(request, env, {coordinate = coordinateDashboardSync, now = new Date(), syncFeeds = syncHourlyFeeds, dispatchWorker = dispatchCropsterWorker} = {}) {
+export async function handleDashboardMcp(request, env, {
+  coordinate = coordinateDashboardSync, now = new Date(), syncFeeds = syncHourlyFeeds,
+  dispatchWorker = dispatchCropsterWorker, readOrdermentum = readLightHouse,
+} = {}) {
   if (request.method !== 'POST') return response({error:'Use the authenticated MCP connection.'}, 405);
   let input;
   try {input = await inputJson(request);} catch {return response({jsonrpc:'2.0', id:null, error:{code:-32700,message:'Invalid MCP request.'}}, 400);}
@@ -96,6 +106,16 @@ export async function handleDashboardMcp(request, env, {coordinate = coordinateD
       const audit=await auditCropsterSync(env.DB,now);
       return ok({content:[{type:'text',text:JSON.stringify(audit)}],structuredContent:audit});
     } catch { return ok({content:[{type:'text',text:'The live source audit could not be read.'}],isError:true}); }
+  }
+  if (input.params.name === lightHouseTool.name) {
+    if (!plain(args) || Object.keys(args).length) return fail(-32602,'Light House refresh takes no arguments.');
+    try {
+      const reading = await readOrdermentum({env, now});
+      const result = {status:reading.status, asOf:reading.asOf, openedOn:reading.openedOn, endsOn:reading.endsOn};
+      return ok({content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result});
+    } catch {
+      return ok({content:[{type:'text',text:'The Light House refresh could not be verified.'}],isError:true});
+    }
   }
   const check = input.params.name === 'check_dashboard_sync';
   if (!plain(args) || Object.keys(args).some(key=>!(check ? ['jobId','weekStart'] : []).includes(key)) ||
