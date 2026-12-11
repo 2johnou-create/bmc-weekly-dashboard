@@ -4,6 +4,7 @@ export const SOURCE_ORIGINS = Object.freeze({
   stockroom: "https://bmc-stockroom.misty-jelly-1931.chatgpt.site",
   green: "https://bmc-green-forecast.misty-jelly-1931.chatgpt.site",
   dispatch: "https://bmc-dispatch-delivery.misty-jelly-1931.chatgpt.site",
+  ordermentum: "https://api.ordermentum.com",
 });
 const MAX_SOURCE_BYTES = 2_000_000;
 const TIME_ZONE = "Australia/Sydney";

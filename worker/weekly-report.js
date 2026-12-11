@@ -6,6 +6,7 @@ import { readCropsterFriday } from "./cropster-friday.js";
 import { readWeeklyDemand } from "./demand.js";
 import { readFridayStock } from "./stock-history.js";
 import { readExpenses } from "./expenses.js";
+import { readLightHouse } from "./light-house.js";
 import { readPurchases, PURCHASE_SOURCE_URL } from "./purchases.js";
 import { sourceSyncSummary, readSourceSyncLog, mergeSourceSyncSummary } from "./source-sync.js";
 
@@ -220,12 +221,13 @@ export async function collectWeeklyReport({ weekStart, stockroomCookie, env, now
   const demandOptions = { DB:env.DB, fetch: fetcher, now: () => now.getTime(), fresh };
   const cropsterReading = cropsterResult ? Promise.resolve(typeof cropsterResult === 'function' ? cropsterResult() : cropsterResult) : historical ? readCropsterFriday(env.DB, week.start) :
     readCurrentCropster({ env, weekStart: week.start, followingWeekStart: addDays(week.start, 7), now, fetcher, fresh: syncWebsite && (fresh || Boolean(sourceSyncJob)), jobId: sourceSyncJob });
-  const [{ production, green, refresh: cropsterRefresh }, mondayReading, stock, expenses, purchases, [weekDemand, previousDemand, dispatch, previousDispatch]] = await Promise.all([
+  const [{ production, green, refresh: cropsterRefresh }, mondayReading, stock, expenses, purchases, lightHouse, [weekDemand, previousDemand, dispatch, previousDispatch]] = await Promise.all([
     cropsterReading,
     cropsterReading.then(() => readCropsterMonday({ db: env.DB, weekStart: week.start })),
     historical ? readFridayStock({ date: week.end, inventory, stockroomCookie, now, fetcher }) : stockMetric(inventory),
     readExpenses({ db: env.DB, env, week, fresh, now, fetcher }),
     planningSource ? planningSource() : readPurchases({ now, fetcher, fresh, env }),
+    readLightHouse({ env, now, fetcher, fresh, historicalMonday:historical ? week.start : null }),
     Promise.allSettled([
       readWeeklyDemand(week.start, demandOptions),
       readWeeklyDemand(previousWeek, demandOptions),
@@ -252,7 +254,7 @@ export async function collectWeeklyReport({ weekStart, stockroomCookie, env, now
         ? "Cropster figures use the saved Friday archive for this week."
         : "Cropster was not fetched again. Roasted, scheduled and green stock figures use saved readings.",
     },
-    metrics: { demand, production, green, stock, wholesale, expenses: { ...expenses, greenForecast } },
+    metrics: { demand, production, green, stock, wholesale, lightHouse, expenses: { ...expenses, greenForecast } },
     sources: [
       { label: "This week’s roast tally", note: currentTally?.note || "Demand workbook is unavailable.", url: currentTally?.url, asOf: currentTally?.asOf },
       { label: "Last week’s roast tally", note: previousTally?.note || "Demand workbook is unavailable.", url: previousTally?.url, asOf: previousTally?.asOf },
@@ -261,6 +263,7 @@ export async function collectWeeklyReport({ weekStart, stockroomCookie, env, now
       { label: "Cropster green inventory · Marrickville", note: green.note, url: greenReport.href, asOf: green.asOf },
       { label: "Stock Take App", note: historical ? stock.note : "Current non-coffee value uses every active item’s saved stock count.", url: SOURCE_ORIGINS.stockroom },
       { label: "Dispatch", note: historical ? "Selected week’s schedules and completed handovers through Friday." : "This week’s schedule covers all seven days. Done counts completed primary orders.", url: SOURCE_ORIGINS.dispatch },
+      { label: "Ordermentum · Light House", note: lightHouse.note, asOf: lightHouse.asOf },
       { label: "Warehouse expenses", note: expenses.note, url: expenses.sourceUrl, asOf: expenses.asOf },
       { label: "Current month Green Buy forecast", note: greenForecast?.note || "The current month’s forecast is unavailable.", url: PURCHASE_SOURCE_URL, asOf: greenForecast?.asOf },
     ],

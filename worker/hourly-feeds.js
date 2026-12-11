@@ -1,6 +1,7 @@
 import { readCoffeeC } from './coffee-c.js';
 import { readWeeklyDemand } from './demand.js';
 import { readExpenses } from './expenses.js';
+import { readLightHouse } from './light-house.js';
 import { addDays, dashboardWeek, fetchSourceJson, mapNonCoffee, SOURCE_ORIGINS } from './metrics.js';
 import { readOnlineOrders } from './online-orders.js';
 import { readPurchases } from './purchases.js';
@@ -10,7 +11,7 @@ import { readDispatchStatus, weeklyDemandComparison } from './weekly-report.js';
 
 const hour = 60 * 60_000;
 const retry = 10 * 60_000;
-const backgroundSourceIds = new Set(['demand', 'dispatch', 'expenses', 'planning', 'coffee-c', 'weather']);
+const backgroundSourceIds = new Set(['demand', 'dispatch', 'expenses', 'planning', 'coffee-c', 'weather', 'light-house']);
 const emptyFeed = (id, label, status, note) => ({id, label, status, asOf:null, note});
 
 async function readBackgroundStock(env, fetcher) {
@@ -39,10 +40,11 @@ async function collectFeeds(env, week, now, fetcher) {
     readBackgroundStock(env, fetcher),
     readOnlineOrders(week.start, {fetch:fetcher, now:() => now.getTime(), fresh:true}),
     readWarehouseWeather(options),
+    readLightHouse({env, now, fetcher}),
   ]);
-  const [demand, prior, expenses, purchases, coffeeC, dispatch, stock, online, weather] = results.map(result => result.status === 'fulfilled' ? result.value : null);
+  const [demand, prior, expenses, purchases, coffeeC, dispatch, stock, online, weather, lightHouse] = results.map(result => result.status === 'fulfilled' ? result.value : null);
   const summary = sourceSyncSummary({weekly:{generatedAt:now.toISOString(), metrics:{
-    demand:weeklyDemandComparison(demand, prior), expenses, wholesale:dispatch?.wholesale,
+    demand:weeklyDemandComparison(demand, prior), expenses, wholesale:dispatch?.wholesale, lightHouse,
   }}, lab:{purchases, coffeeC}, weather:weather ?? {status:'unavailable', asOf:null}});
   const sources = summary.sources.filter(source => backgroundSourceIds.has(source.id));
   sources.push(stock ?? emptyFeed('stocktake', 'Stock Take inventory', 'failed', 'Stock Take could not be checked.'));

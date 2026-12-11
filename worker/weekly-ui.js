@@ -59,6 +59,30 @@ export const weeklyPage = String.raw`<!doctype html>
     .meeting-card.production { color: #fff; background: var(--green); border-color: var(--green); border-top-width: 4px; }
     .meeting-card summary { cursor: pointer; display: block; min-height: 12.65rem; padding: clamp(1rem, 1.7vw, 1.55rem); border-radius: inherit; }
     .meeting-card.featured summary { min-height: 13.8rem; }
+    .meeting-card.light-house { grid-column: 1 / -1; border-top: 4px solid #347b69; background: #f8fbf8; }
+    .meeting-card.light-house summary { display: grid; grid-template-columns: minmax(10rem, 1fr) minmax(0, 1.55fr); grid-template-areas: "heading heading" "total gauge" "period period"; align-items: center; gap: .55rem clamp(1.1rem, 3vw, 3rem); min-height: 0; }
+    .light-house .card-head { grid-area: heading; margin-bottom: .1rem; }
+    .light-house-total { grid-area: total; }
+    .light-house-total .metric-figure { font-size: clamp(2.55rem, 5vw, 4.1rem); }
+    .light-house-gauge { grid-area: gauge; display: grid; gap: .55rem; }
+    .light-house-meter { display: flex; position: relative; height: .95rem; border-radius: .3rem; overflow: hidden; background: #e2e9e3; }
+    .light-house-meter::after { position: absolute; inset: 0; content: ""; background: repeating-linear-gradient(90deg, transparent 0, transparent calc(10% - 1px), #fff5 calc(10% - 1px), #fff5 10%); }
+    .light-house-meter > span { flex: 0 0 0; }
+    .light-house-liberty { background: #276755; }
+    .light-house-rhythm { background: #9b5830; }
+    .light-house-amounts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
+    .light-house-number { display: flex; align-items: baseline; gap: .25rem .5rem; flex-wrap: wrap; font-size: .91rem; font-weight: 700; }
+    .light-house-number::before { content: ""; width: .5rem; height: .5rem; align-self: center; background: var(--swatch); border-radius: .1rem; }
+    .light-house-number:first-child { --swatch: #276755; }
+    .light-house-number:nth-child(2) { --swatch: #9b5830; }
+    .light-house-number strong { margin-left: auto; font-size: clamp(1rem, 2.2vw, 1.35rem); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .light-house-period { grid-area: period; color: var(--muted); font-size: .83rem; font-variant-numeric: tabular-nums; }
+    .light-house .status-flag { margin-top: .25rem; }
+    .light-house-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem 2rem; }
+    @media (max-width: 42rem) {
+      .meeting-card.light-house summary { grid-template-columns: 1fr; grid-template-areas: "heading" "total" "gauge" "period"; gap: .85rem; }
+      .light-house-details { grid-template-columns: 1fr; }
+    }
     .meeting-card.week-note summary { display: flex; align-items: center; gap: .65rem 1rem; min-height: 0; padding-block: .65rem; }
     .meeting-card.expenses summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: .25rem .7rem; min-height: 0; padding-block: .65rem; }
     .expenses .metric-figure { margin: 0; font-size: clamp(1.7rem, 3.2vw, 2.65rem); }
@@ -312,6 +336,39 @@ export const weeklyPage = String.raw`<!doctype html>
           <a id="cropsterProductionLink" class="cropster-link" target="_blank" rel="noopener noreferrer">Open Cropster Production Report</a>
         </div>
       </details>
+      <details class="meeting-card light-house">
+        <summary>
+          <span class="card-head"><span class="card-title">Light House</span><span class="disclosure" aria-hidden="true"></span></span>
+          <span class="light-house-total">
+            <span id="lightHouseKg" class="metric-figure">—</span>
+            <span class="metric-label">Liberty + Rhythm confirmed</span>
+          </span>
+          <span class="light-house-gauge">
+            <span class="light-house-meter" aria-hidden="true"><span id="lightHouseLibertyFill" class="light-house-liberty"></span><span id="lightHouseRhythmFill" class="light-house-rhythm"></span></span>
+            <span class="light-house-amounts">
+              <span class="light-house-number">Liberty <strong id="lightHouseLiberty">—</strong></span>
+              <span class="light-house-number">Rhythm <strong id="lightHouseRhythm">—</strong></span>
+            </span>
+          </span>
+          <span class="light-house-period">
+            <span id="lightHouseWindow"></span>
+            <span id="lightHouseFlag" class="status-flag" hidden></span>
+          </span>
+        </summary>
+        <div class="card-body">
+          <h2 id="lightHouseDetailsTitle">Confirmed coffee demand</h2>
+          <div class="light-house-details" id="lightHouseDetails" hidden>
+            <section>
+              <table class="detail-table" id="lightHouseBlendsTable"><thead><tr><th scope="col">Blend</th><th scope="col">kg</th></tr></thead><tbody id="lightHouseBlends"></tbody></table>
+            </section>
+            <section>
+              <table class="detail-table" id="lightHouseOriginsTable"><thead><tr><th scope="col">Single origin &amp; decaf</th><th scope="col">kg</th></tr></thead><tbody id="lightHouseOrigins"></tbody></table>
+            </section>
+          </div>
+          <p id="lightHouseEmpty" class="detail-note" hidden></p>
+          <p id="lightHouseSource" class="source-note" hidden></p>
+        </div>
+      </details>
       <details class="meeting-card green-stock">
         <summary>
           <span class="card-head"><span class="card-title">Green bean stock</span><span class="disclosure" aria-hidden="true"></span></span>
@@ -511,6 +568,7 @@ export const weeklyPage = String.raw`<!doctype html>
     const el = id => document.getElementById(id);
     const amount = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 1 });
     const detailKg = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 2 });
+    const orderKg = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 3 });
     const currency = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD', maximumFractionDigits: 0 });
     const detailCurrency = new Intl.NumberFormat('en-AU', { style: 'currency', currency: 'AUD' });
     const expenseAmount = new Intl.NumberFormat('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -1073,6 +1131,42 @@ export const weeklyPage = String.raw`<!doctype html>
       set('expensesCaptureWeek', 'Selected Monday · ' + dateLabel(week.start));
       if (updateForecast) renderGreenForecast(expenses.greenForecast);
     }
+    function renderLightHouse(reading = {}) {
+      const known = Number.isFinite(reading.libertyKg) && Number.isFinite(reading.rhythmKg);
+      const combined = known ? reading.libertyKg + reading.rhythmKg : null;
+      weightHeadline('lightHouseKg', combined, orderKg);
+      set('lightHouseLiberty', weight(reading.libertyKg, orderKg));
+      set('lightHouseRhythm', weight(reading.rhythmKg, orderKg));
+      el('lightHouseLibertyFill').style.flexGrow = known ? reading.libertyKg : 0;
+      el('lightHouseRhythmFill').style.flexGrow = known ? reading.rhythmKg : 0;
+      showText('lightHouseWindow', reading.openedOn && reading.endsOn ?
+        'Fri ' + dateLabel(reading.openedOn) + ', 6 am to Tue ' + dateLabel(reading.endsOn) + ', midnight · Sydney' : '');
+      const unresolved = reading.reviewCount ? plural(reading.reviewCount, 'line') +
+        (reading.reviewCount === 1 ? ' needs' : ' need') + ' a verified coffee name or pack weight.' : '';
+      showText('lightHouseFlag', [reading.note, unresolved].filter(Boolean).join(' '));
+      set('lightHouseDetailsTitle', Number.isFinite(reading.coffeeKg) ?
+        (reading.reviewCount ? 'Known coffee demand · ' : 'Confirmed coffee demand · ') + weight(reading.coffeeKg, orderKg) : 'Confirmed coffee demand');
+      const rows = reading.rows ?? [];
+      for (const [group, id] of [['blend', 'lightHouseBlends'], ['origin', 'lightHouseOrigins']]) {
+        const items = rows.filter(row => row.group === group).map(row => {
+          const tr = document.createElement('tr');
+          const name = document.createElement('th');
+          const quantity = document.createElement('td');
+          name.scope = 'row';
+          name.textContent = row.name;
+          quantity.textContent = format(row.kg, orderKg);
+          tr.append(name, quantity);
+          return tr;
+        });
+        el(id).replaceChildren(...items);
+        el(id + 'Table').hidden = items.length === 0;
+        el(id + 'Table').parentElement.hidden = items.length === 0;
+      }
+      el('lightHouseDetails').hidden = rows.length === 0;
+      showText('lightHouseEmpty', known && !rows.length && !reading.reviewCount ? 'No confirmed coffee orders for this window.' : '');
+      const stamp = formatTimestamp(reading.asOf);
+      showText('lightHouseSource', stamp ? 'Ordermentum · Updated ' + stamp + ' Sydney time' : '');
+    }
     function sourceLink(value) {
       try {
         const url = new URL(value);
@@ -1197,6 +1291,7 @@ export const weeklyPage = String.raw`<!doctype html>
       set('dates', (week.isCurrent ? 'This week · ' : 'Monday to Friday · ') + week.label);
       renderDemand(metrics.demand, week, previousRange);
       renderProduction(metrics.production, week, previousRange, data, sync);
+      renderLightHouse(metrics.lightHouse);
       renderGreen(metrics.green, week);
       renderStock(metrics.stock, week);
       loadedWholesale = metrics.wholesale;

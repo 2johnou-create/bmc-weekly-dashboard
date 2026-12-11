@@ -154,3 +154,10 @@ export const dashboardPrivateRoastTallies = sqliteTable("dashboard_private_roast
   check("dashboard_private_tally_kg", sql`${table.demandKg} >= 0 AND ${table.demandKg} <= 1000000`),
   check("dashboard_private_tally_stock", sql`${table.brownStockKg} >= 0 AND ${table.brownStockKg} <= 1000000`),
 ]);
+
+export const dashboardLightHouseReadings = sqliteTable("dashboard_light_house_readings", {
+  openedOn: text("opened_on").primaryKey(),
+  attemptedAt: integer("attempted_at").notNull(),
+  capturedAt: integer("captured_at"),
+  payload: text("payload_json"),
+});

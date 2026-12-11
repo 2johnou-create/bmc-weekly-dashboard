@@ -229,7 +229,8 @@ test("the landing report reads protected Stockroom totals and requires a Cropste
     assert.equal(headers["x-green-password"], undefined);
     return Response.json({}, { status: 503 });
   } });
-  assert.deepEqual(Object.keys(report.metrics), ["demand", "production", "green", "stock", "wholesale", "expenses"]);
+  assert.deepEqual(Object.keys(report.metrics), ["demand", "production", "green", "stock", "wholesale", "lightHouse", "expenses"]);
+  assert.equal(report.metrics.lightHouse.status, "not-connected");
   assert.equal(greenForecastRead, false);
   assert.equal(report.metrics.green.kg, null);
   assert.equal(report.metrics.green.value, null);
