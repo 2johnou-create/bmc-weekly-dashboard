@@ -263,7 +263,7 @@ export async function collectWeeklyReport({ weekStart, stockroomCookie, env, now
       { label: "Cropster green inventory · Marrickville", note: green.note, url: greenReport.href, asOf: green.asOf },
       { label: "Stock Take App", note: historical ? stock.note : "Current non-coffee value uses every active item’s saved stock count.", url: SOURCE_ORIGINS.stockroom },
       { label: "Dispatch", note: historical ? "Selected week’s schedules and completed handovers through Friday." : "This week’s schedule covers all seven days. Done counts completed primary orders.", url: SOURCE_ORIGINS.dispatch },
-      { label: "Ordermentum · Light House", note: lightHouse.note, asOf: lightHouse.asOf },
+      { label: "Ordermentum · Lighthouse", note: lightHouse.note, asOf: lightHouse.asOf },
       { label: "Warehouse expenses", note: expenses.note, url: expenses.sourceUrl, asOf: expenses.asOf },
       { label: "Current month Green Buy forecast", note: greenForecast?.note || "The current month’s forecast is unavailable.", url: PURCHASE_SOURCE_URL, asOf: greenForecast?.asOf },
     ],

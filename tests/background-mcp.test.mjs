@@ -16,7 +16,7 @@ test('background source tools disclose only tool metadata until the trusted Site
   }
 });
 
-test('Light House has an owner-only refresh that returns only freshness and the window', async () => {
+test('Lighthouse has an owner-only refresh that returns only freshness and the window', async () => {
   const env = {privateKey:'PRIVATE_FIXTURE'};
   let reads = 0;
   const readOrdermentum = async options => {
@@ -25,7 +25,7 @@ test('Light House has an owner-only refresh that returns only freshness and the 
     return {status:'live',asOf:now.toISOString(),openedOn:'2026-11-20',endsOn:'2026-11-24',libertyKg:123,rows:[{kg:123}]};
   };
   const run = (email,args = {}) => handleDashboardMcp(make('tools/call',{name:'refresh_light_house',arguments:args},email),env,{
-    now, readOrdermentum, coordinate:() => assert.fail('Light House must not refresh other feeds'),
+    now, readOrdermentum, coordinate:() => assert.fail('Lighthouse must not refresh other feeds'),
   });
   assert.equal((await run(undefined)).status,403);
   assert.ok((await (await run('2johnou@gmail.com',{start:'2026-11-01'})).json()).error);

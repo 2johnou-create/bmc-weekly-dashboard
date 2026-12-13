@@ -42,7 +42,7 @@ export function sourceSyncSummary({ weekly, lab, packing, weather }, { historica
     const status = lightHouse.status === "archive" ? "archive" :
       lightHouse.status === "unavailable" || lightHouse.status === "stale" ? (historical ? "saved" : "failed") :
         lightHouse.reviewCount > 0 ? "partial" : metricState(lightHouse);
-    sources.push(source("light-house", "Ordermentum · Light House", status, lightHouse.asOf, lightHouse.note));
+    sources.push(source("light-house", "Ordermentum · Lighthouse", status, lightHouse.asOf, lightHouse.note));
   }
   if (!lab && metrics.expenses?.greenForecast) sources.push(source("planning", "Green buy forecast workbook",
     metricState(metrics.expenses.greenForecast), metrics.expenses.greenForecast.asOf, metrics.expenses.greenForecast.note));

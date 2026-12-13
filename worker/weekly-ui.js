@@ -343,7 +343,7 @@ export const weeklyPage = String.raw`<!doctype html>
       </details>
       <details class="meeting-card light-house">
         <summary>
-          <span class="card-head"><span class="card-title">Light House</span><span class="disclosure" aria-hidden="true"></span></span>
+          <span class="card-head"><span class="card-title">Lighthouse</span><span class="disclosure" aria-hidden="true"></span></span>
           <span class="light-house-total">
             <span id="lightHouseKg" class="metric-figure">—</span>
             <span class="metric-label">Liberty + Rhythm confirmed</span>

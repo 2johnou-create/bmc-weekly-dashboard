@@ -18,7 +18,7 @@ const response = (value, status = 200) => Response.json(value, {status, headers:
 }});
 const lightHouseTool = {
   name: 'refresh_light_house',
-  description: 'Refresh only the Light House Ordermentum aggregate with read-only API requests. Saves the current Sydney window reading and returns freshness only. Owner only.',
+  description: 'Refresh only the Lighthouse Ordermentum aggregate with read-only API requests. Saves the current Sydney window reading and returns freshness only. Owner only.',
   inputSchema: {type:'object', properties:{}, additionalProperties:false},
   annotations: {readOnlyHint:false, destructiveHint:false, idempotentHint:true, openWorldHint:true},
 };
@@ -109,13 +109,13 @@ export async function handleDashboardMcp(request, env, {
     } catch { return ok({content:[{type:'text',text:'The live source audit could not be read.'}],isError:true}); }
   }
   if (input.params.name === lightHouseTool.name) {
-    if (!plain(args) || Object.keys(args).length) return fail(-32602,'Light House refresh takes no arguments.');
+    if (!plain(args) || Object.keys(args).length) return fail(-32602,'Lighthouse refresh takes no arguments.');
     try {
       const reading = await readOrdermentum({env, now});
       const result = {status:reading.status, asOf:reading.asOf, openedOn:reading.openedOn, endsOn:reading.endsOn};
       return ok({content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result});
     } catch {
-      return ok({content:[{type:'text',text:'The Light House refresh could not be verified.'}],isError:true});
+      return ok({content:[{type:'text',text:'The Lighthouse refresh could not be verified.'}],isError:true});
     }
   }
   if (input.params.name === weeklyRoastSummaryTool.name) {
