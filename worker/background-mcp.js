@@ -4,6 +4,7 @@ import { dispatchCropsterWorker } from './github-cropster.js';
 import { readHourlyFeedCheck, syncHourlyFeeds } from './hourly-feeds.js';
 import { readLightHouse } from './light-house.js';
 import { privateTallyTool, saveVerifiedTally } from './private-tally.js';
+import { readWeeklyRoastSummary, weeklyRoastSummaryTool } from './weekly-roast-summary.js';
 import { dashboardWeek, validDate, mondayOf } from './metrics.js';
 
 // Sites verifies MCP identity before forwarding these headers. Public dashboard
@@ -28,7 +29,7 @@ const tools = [
   {name: 'check_dashboard_sync', description: 'Advance and check a saved dashboard update. Reuse its jobId and weekStart until status is complete or failed. Completed results remain available after the temporary reader record expires. Returns progress and per-source status without business figures.',
     inputSchema: {type:'object', properties:{jobId:{type:'string', pattern:uuid.source}, weekStart:{type:'string', pattern:'^20[0-9]{2}-[0-9]{2}-[0-9]{2}$'}}, required:['jobId'], additionalProperties:false},
     annotations: {readOnlyHint:false, destructiveHint:false, idempotentHint:true, openWorldHint:true}},
-  privateTallyTool, cropsterAuditTool, lightHouseTool,
+  privateTallyTool, cropsterAuditTool, lightHouseTool, weeklyRoastSummaryTool,
 ];
 
 async function inputJson(request) {
@@ -115,6 +116,15 @@ export async function handleDashboardMcp(request, env, {
       return ok({content:[{type:'text',text:JSON.stringify(result)}],structuredContent:result});
     } catch {
       return ok({content:[{type:'text',text:'The Light House refresh could not be verified.'}],isError:true});
+    }
+  }
+  if (input.params.name === weeklyRoastSummaryTool.name) {
+    if (!plain(args) || Object.keys(args).length) return fail(-32602,'The weekly roast email takes no arguments.');
+    try {
+      const report = await readWeeklyRoastSummary(env.DB,now);
+      return ok({content:[{type:'text',text:JSON.stringify(report)}],structuredContent:report});
+    } catch {
+      return ok({content:[{type:'text',text:'The saved weekly roast report could not be read.'}],isError:true});
     }
   }
   const check = input.params.name === 'check_dashboard_sync';

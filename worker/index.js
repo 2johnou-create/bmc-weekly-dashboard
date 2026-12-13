@@ -21,6 +21,7 @@ import { readWeeklyDemand } from "./demand.js";
 import { HttpError, readSession, signIn, signOut, clearCookie, requireOrigin } from "./auth.js";
 import { listIssues, createIssue, updateIssue, issuesMetric } from "./issues.js";
 import { readWeeklyNote, saveWeeklyNote } from "./weekly-note.js";
+import { needsWeeklyRoastSummary, saveWeeklyRoastSummary } from "./weekly-roast-summary.js";
 import { readRoasteryLab, saveLabCropster, mergeGreenCoverage } from "./roastery-lab.js";
 import { saveLabSettings } from "./roastery-lab-settings.js";
 import { readCoffeeC } from "./coffee-c.js";
@@ -206,14 +207,19 @@ export default {
           const saved=JSON.parse(recipes?.data_json || "{}");
           const profileIds={ohGroup:saved.rows?.find(row=>row.signature==="OH")?.components?.[0]?.profileGroupId || null,
             decafGroup:saved.decafProfileGroupId || null};
-          return json({ok:true,job:{...job,profileIds}});
+          const captureWeeklySummary=await needsWeeklyRoastSummary(env.DB,now);
+          return json({ok:true,job:{...job,profileIds,captureWeeklySummary}});
         }
-        if (!validSyncJobId(input.jobId) || !["heartbeat","components","checkpoint","complete","failed"].includes(input.action)) throw new HttpError("Invalid runner event.");
+        if (!validSyncJobId(input.jobId) || !["heartbeat","components","checkpoint","complete","failed","weekly-summary"].includes(input.action)) throw new HttpError("Invalid runner event.");
         const row=await findQueuedRun(env.DB,input.jobId,week.start);
         if (row?.phase===input.action && ["complete","failed"].includes(input.action)) return json({ok:true,status:row.phase});
         const lease=await renewCropsterRun(env.DB,input.jobId,input.runnerId,now);
         if (!lease) return json({error:"The runner no longer owns this job."},409);
         if (input.action==="heartbeat") return json({ok:true});
+        if (input.action==="weekly-summary") {
+          await saveWeeklyRoastSummary(env.DB,input.result,{claimedAt:lease.claimed_at,now});
+          return json({ok:true});
+        }
         if (input.action==="components") {
           const components=input.result;
           if (!components || typeof components!=="object" || Array.isArray(components) ||

@@ -9,7 +9,7 @@ const make = (method, params, owner, id = 1) => new Request('https://dashboard.t
 test('background source tools disclose only tool metadata until the trusted Sites owner identity is present', async () => {
   const coordinate = () => assert.fail('Other viewers must never start the source reader');
   const listed = await handleDashboardMcp(make('tools/list'),{}, {coordinate,now});
-  assert.deepEqual((await listed.json()).result.tools.map(tool=>tool.name),['refresh_dashboard_sources','check_dashboard_sync','save_verified_roast_tally','audit_dashboard_sync','refresh_light_house']);
+  assert.deepEqual((await listed.json()).result.tools.map(tool=>tool.name),['refresh_dashboard_sources','check_dashboard_sync','save_verified_roast_tally','audit_dashboard_sync','refresh_light_house','read_last_week_roast_email']);
   for (const owner of [undefined,'someone@example.com']) {
     const reply = await handleDashboardMcp(make('tools/call',{name:'refresh_dashboard_sources',arguments:{}},owner),{}, {coordinate,now});
     assert.equal(reply.status,403);
@@ -34,6 +34,39 @@ test('Light House has an owner-only refresh that returns only freshness and the 
   assert.deepEqual(value.result.structuredContent,{status:'live',asOf:now.toISOString(),openedOn:'2026-11-20',endsOn:'2026-11-24'});
   assert.equal(reads,1);
   assert.doesNotMatch(JSON.stringify(value),/libertyKg|PRIVATE_FIXTURE/);
+});
+
+test('the Monday email uses a verified full Sydney week and needs the authenticated owner', async t => {
+  const {localDatabase} = await import('../scripts/local-db.mjs');
+  const {needsWeeklyRoastSummary, saveWeeklyRoastSummary} = await import('../worker/weekly-roast-summary.js');
+  const DB = localDatabase(':memory:');
+  t.after(() => DB.close());
+  const now = new Date('2026-12-13T19:30:00Z'); // Monday 06:30 in Sydney
+  const owner = '2johnou@gmail.com';
+  const request = email => handleDashboardMcp(make('tools/call',{name:'read_last_week_roast_email'},email),{DB},{now});
+  const result = async () => (await (await request(owner)).json()).result.structuredContent;
+  const reading = {weekStart:'2026-12-07',periodEnd:'2026-12-13',location:'Marrickville',
+    observedAt:'2026-12-13T19:29:00Z',roastedKg:1732.635,greenKg:2061,greenValue:26247.22};
+  const job = {claimedAt:Date.parse('2026-12-13T19:25:00Z'),now};
+  assert.equal((await request('other@example.test')).status,403);
+  assert.equal(await needsWeeklyRoastSummary(DB,now),true);
+  assert.deepEqual(await result(),{status:'awaiting-data',weekStart:reading.weekStart,weekEnd:reading.periodEnd});
+  await assert.rejects(saveWeeklyRoastSummary(DB,{...reading,periodEnd:'2026-12-11'},job),/full-week/);
+  await assert.rejects(saveWeeklyRoastSummary(DB,{...reading,greenValue:null},job),/full-week/);
+  await assert.rejects(saveWeeklyRoastSummary(DB,{...reading,observedAt:'2026-12-13T19:01:00Z'},job),/full-week/);
+  await saveWeeklyRoastSummary(DB,reading,job);
+  await saveWeeklyRoastSummary(DB,{...reading,roastedKg:999,observedAt:'2026-12-13T19:27:00Z'},job);
+  assert.equal(await needsWeeklyRoastSummary(DB,now),false);
+  assert.equal(await needsWeeklyRoastSummary(DB,new Date('2026-12-20T19:30:00Z')),true);
+  const report = await result();
+  assert.equal(report.status,'ready');
+  assert.equal(report.roastedKg,reading.roastedKg);
+  assert.equal(report.greenKg,reading.greenKg);
+  assert.equal(report.greenValue,reading.greenValue);
+  assert.equal(report.email.to,'roaster@blackmarketroasters.com.au');
+  assert.equal(report.email.subject,'Marrickville roast report | 2026-12-07 to 2026-12-13');
+  assert.match(report.email.body,/1,732\.635 kg[\s\S]*2,061 kg[\s\S]*A\$26,247\.22/);
+  assert.match(report.email.body,/dateFrom=2026-12-07&dateTo=2026-12-13&locations=lK0G1/);
 });
 
 test('owner background calls share the current-week coordinator and strip unexpected business fields', async () => {

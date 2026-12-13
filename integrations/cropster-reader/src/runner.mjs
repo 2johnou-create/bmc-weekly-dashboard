@@ -68,6 +68,11 @@ async function capture() {
       onProgress:event=>{
         if (['complete','failed'].includes(event.state)) console.log(JSON.stringify({stage:event.stage,state:event.state,code:event.code,at:event.at}));
       },
+      ...(job.captureWeeklySummary ? {onWeeklySummary:async result=>{
+        if (leaseLost) throw new Error('RUNNER_LEASE_LOST');
+        await sendEvent('weekly-summary',{result});
+        console.log('Verified closed-week roast summary saved for '+result.weekStart+'.');
+      }} : {}),
       onIndependentCapture:async result=>{
         if (leaseLost) throw new Error('RUNNER_LEASE_LOST');
         if (!Object.keys(result).length) return;

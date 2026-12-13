@@ -161,3 +161,11 @@ export const dashboardLightHouseReadings = sqliteTable("dashboard_light_house_re
   capturedAt: integer("captured_at"),
   payload: text("payload_json"),
 });
+
+export const dashboardWeeklyRoastSummaries = sqliteTable("dashboard_weekly_roast_summaries", {
+  weekStart: text("week_start").primaryKey(),
+  roastedKg: real("roasted_kg").notNull(),
+  greenKg: real("green_kg").notNull(),
+  greenValue: real("green_value").notNull(),
+  recordedAt: integer("recorded_at").notNull(),
+});

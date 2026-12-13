@@ -144,7 +144,7 @@ export function createBrowserReader(configuration, { now = () => new Date(), lau
     } catch { throw new ReaderError("CROPSTER_AUTH_REQUIRED"); }
   }
 
-  async function read(weekStart, { scope = "weekly", onProgress, onCapture, onIndependentCapture, refreshControl = createRefreshControl() } = {}) {
+  async function read(weekStart, { scope = "weekly", onProgress, onCapture, onIndependentCapture, onWeeklySummary, refreshControl = createRefreshControl() } = {}) {
     if (!["weekly", "all"].includes(scope)) throw new ReaderError("INVALID_REQUEST", 400);
     const startedAt = now();
     const range = weekRange(weekStart, startedAt);
@@ -363,6 +363,22 @@ export function createBrowserReader(configuration, { now = () => new Date(), lau
         throw error;
       }
       finally { await closePage(login); }
+      if (onWeeklySummary) {
+        const closed = {weekStart:addDays(weekStart,-7), periodEnd:addDays(weekStart,-1)};
+        const closedPaths = paths(closed);
+        try {
+          const output = await view(closedPaths.production, "production",
+            snapshot => parseRoastedOutput(snapshot, closed), "closed_week_output");
+          const empty = output.roastedKg === 0 && output.greenKg === 0 && output.batches === 0;
+          const greenValue = empty ? 0 : await view(closedPaths.cost, "production",
+            snapshot => parseRoastedCost(snapshot, closed, output.greenKg), "closed_week_cost");
+          if (greenValue === null) throw new ReaderError("ROASTED_COST_UNAVAILABLE");
+          await onWeeklySummary({...closed,location:"Marrickville",observedAt:now().toISOString(),
+            roastedKg:output.roastedKg,greenKg:output.greenKg,greenValue});
+        } catch (error) {
+          emit("closed_week_summary", "failed", "parse", browserFailureCode(error));
+        }
+      }
       const lab = {}, labObservedAt = {}, labWarnings = [], labSources = [];
       let rawLoss = null, recipeCapture = null, freshDefinitions = null, previous = null, previousProductionObservedAt = null, scheduleAssignments = null;
       let priorityFailure = null;
