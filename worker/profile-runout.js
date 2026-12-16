@@ -56,7 +56,8 @@ export function buildRunoutPools(data = {}, today) {
     if (!id(row?.lotId) || !named(row.location) || !quantity(row.kg)) { validInventory = false; continue; }
     const positions = ledger.get(row.lotId) ?? new Map(), location = key(row.location), previous = positions.get(location);
     if (previous && previous.kg !== row.kg) validInventory = false;
-    else if (!previous) positions.set(location, { name: row.location, kg: row.kg });
+    else if (!previous) positions.set(location, { name: row.location, kg: row.kg,
+      ...(Number.isFinite(row.pricePerKg) ? { pricePerKg:row.pricePerKg } : {}) });
     ledger.set(row.lotId, positions);
   }
   for (const row of Array.isArray(recipe.runoutLotNames) ? recipe.runoutLotNames : []) addName(row?.lotId, row?.name);

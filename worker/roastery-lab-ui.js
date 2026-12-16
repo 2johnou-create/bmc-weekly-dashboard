@@ -927,6 +927,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
         pool, demandScenario.months, activeAverages(), baselineAverages, coverageData.currentMonth, coverageData.forecastEndMonth)]));
       const sources = coverageData?.supplierSources ?? [];
       const sourceNotes = sources.map(item => {
+        if (item.bookingCount) return item.bookingCount + ' confirmed supplier bookings';
         const asOf = dateText(item.asOf);
         if (item.status === 'image-needs-review') return item.name + ' image changed · review required';
         if (item.status === 'unavailable') return item.name + ' shipment rows unavailable';

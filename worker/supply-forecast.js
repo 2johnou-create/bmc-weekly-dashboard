@@ -34,7 +34,9 @@ const companyWarehouse = location => /^(?:marrickville|roastery|black market cof
 const dateInLot = name => shipmentWindow(name.match(/\(([^()]+)\)\s*$/)?.[1]);
 
 export function addDatedSupply(pools, shipmentPlan, origins = []) {
-  const records = shipmentPlan?.records ?? [];
+  const records = (shipmentPlan?.records ?? []).filter(row => row.basis !== "Unassigned");
+  const bookings = records.filter(row => row.basis);
+  const balanceRecords = records.filter(row => !row.basis);
   const linked = new Map();
   const linkedNames = new Set();
   for (const pool of pools) {
@@ -55,32 +57,65 @@ export function addDatedSupply(pools, shipmentPlan, origins = []) {
     return (origin.locations ?? []).flatMap(location => {
       const supplier = supplierAt(location.name);
       return supplier && location.kg > 0 ? [{
-        supplier, family, kg: location.kg, window, replacement: true,
+        supplier, family, kg: location.kg, window, replacement: true, pricePerKg:origin.pricePerKg,
       }] : [];
     });
   });
   return pools.map(pool => {
     if (!pool.asOf || !Number.isFinite(pool.totalKg) || !(pool.projectionInputs?.monthlyKg > 0)) return pool;
     let warehouseKg = 0, listBeislerWarehouseKg = 0, undatedKg = 0;
-    const supplierPositions = [];
+    const supplierPositions = [], warehousePositions = [];
     for (const lot of pool.lotRows) for (const location of lot.locations) {
       if (companyWarehouse(location.name)) {
         warehouseKg += location.kg;
         if (lot.lotId === listBeislerSidamo.lotId) listBeislerWarehouseKg += location.kg;
+        if (location.kg > 0) warehousePositions.push({ family:identity(lot.name), lotId:lot.lotId, pricePerKg:location.pricePerKg });
       } else if (location.kg > 0) supplierPositions.push({ supplier: supplierAt(location.name), family: identity(lot.name),
-        kg:location.kg, window:dateInLot(lot.name), name:lot.name, lotId:lot.lotId, location:location.name });
+        kg:location.kg, window:dateInLot(lot.name), name:lot.name, lotId:lot.lotId, location:location.name, pricePerKg:location.pricePerKg });
     }
 
     const arrivals = [];
+    const bookedPositions = new Set();
     const knownIds = new Set(records.map(row => row.id));
-    for (const row of [...records].sort((a, b) => a.from.localeCompare(b.from))) {
+    const belongsToPool = family => family && linked.get(family)?.size === 1 && linked.get(family).has(pool.poolId);
+    for (const row of bookings) {
       const family = identity(row.grade);
-      if (!family || linked.get(family)?.size !== 1 || !linked.get(family).has(pool.poolId)) continue;
+      if (!belongsToPool(family)) continue;
+      const samePrice = position => Number.isFinite(position.pricePerKg) && Math.abs(position.pricePerKg - row.pricePerKg) < 0.005;
+      const matchesBooking = position => position.family === family && (row.lotId ? position.lotId === row.lotId : samePrice(position));
+      const possible = [...supplierPositions, ...replacements].filter(position => position.supplier === row.supplier && position.family === family);
+      const atSupplier = possible.filter(matchesBooking);
+      let remaining = row.kg;
+      for (const position of atSupplier) {
+        const bookedKg = Math.min(position.kg, remaining);
+        if (bookedKg <= 0) continue;
+        position.kg -= bookedKg;
+        bookedPositions.add(position);
+        remaining -= bookedKg;
+        arrivals.push({ ...row, kg:bookedKg, source:"Confirmed contract and Cropster balance" });
+      }
+      // Before the booked window opens, a distinct confirmed booking can be
+      // included even when the supplier has not created its Cropster lot yet.
+      // When Cropster shows a matching receipt or the window has opened, count
+      // current recorded balances only.
+      const comparableWithoutPrice = possible.some(position => !Number.isFinite(position.pricePerKg) &&
+        (!position.window || position.window.from <= row.through && row.from <= position.window.through));
+      const warehouseReceipt = warehousePositions.some(matchesBooking) || origins.some(origin =>
+        identity(origin.name) === family && !row.lotId && samePrice(origin) &&
+        origin.locations?.some(location => companyWarehouse(location.name) && location.kg > 0));
+      if (row.basis === "Future booking" && pool.asOf < row.from && !atSupplier.length &&
+        !warehouseReceipt && !comparableWithoutPrice) {
+        arrivals.push({ ...row, source:"Confirmed future contract" });
+      }
+    }
+    for (const row of [...balanceRecords].sort((a, b) => a.from.localeCompare(b.from))) {
+      const family = identity(row.grade);
+      if (!belongsToPool(family)) continue;
       const positions = supplierPositions.filter(position => position.supplier === row.supplier && position.family === family);
       const sameWindow = position => position.window.from <= row.through && row.from <= position.window.through;
       const matching = [...positions.filter(position => position.window && sameWindow(position)),
         ...replacements.filter(position => position.supplier === row.supplier && position.family === family && sameWindow(position)),
-        ...positions.filter(position => !position.window)];
+        ...positions.filter(position => !position.window)].filter(position => !bookedPositions.has(position));
       let pendingKg = row.kg;
       for (const position of matching) {
         if (!(position.kg > 0 && pendingKg > 0)) continue;
@@ -103,9 +138,9 @@ export function addDatedSupply(pools, shipmentPlan, origins = []) {
       if (!(position.kg > 0)) continue;
       // A dated Cropster lot can supplement a missing supplier line, but an
       // already-matched contract cannot reappear through its residual balance.
-      const exists = records.some(row => row.supplier === position.supplier && identity(row.grade) === position.family &&
+      const exists = balanceRecords.some(row => row.supplier === position.supplier && identity(row.grade) === position.family &&
         position.window?.from <= row.through && row.from <= position.window?.through);
-      if (position.window && !exists) arrivals.push({
+      if (position.window && !exists && !bookedPositions.has(position)) arrivals.push({
         ...position.window, kg:position.kg, grade:position.name, supplier:position.supplier ?? position.location, source:"Cropster lot window",
       });
       else if (position.lotId === listBeislerSidamo.lotId && position.supplier === listBeislerSidamo.supplier) {

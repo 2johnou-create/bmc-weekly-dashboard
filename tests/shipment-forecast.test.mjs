@@ -34,6 +34,34 @@ test("future supplier kilos are capped by matching Cropster balances, kept out o
   ]);
 });
 
+test("separately priced future bookings do not take existing balances or count a matching receipt twice", () => {
+  const existing = lot("Brazil Agueda (JUN-27)", ["IAC",11977]);
+  existing.locations[0].pricePerKg = 9.81;
+  const future = {...booking("IAC","new-may","Brazil Agueda",4130,"May-2027 to Jun-2027"),basis:"Future booking",pricePerKg:10.03};
+  const current = booking("IAC","existing","Brazil Agueda",11977,"Jun-2027 to Dec-2027");
+  const forecast = stock => addDatedSupply([stock],{records:[current,future]})[0].supply;
+  const fresh = forecast(pool("brazil",existing));
+  assert.deepEqual(fresh.arrivals.map(({id,kg,from})=>({id,kg,from})),[
+    {id:"new-may",kg:4130,from:"2027-05-01"}, {id:"existing",kg:11977,from:"2027-06-01"},
+  ]);
+  const received = lot("Brazil Agueda (MAY-27)", ["IAC",3500], ["Marrickville",400]);
+  received.locations.forEach(position => { position.pricePerKg = 10.03; });
+  const entered = forecast(pool("brazil",existing,received));
+  assert.equal(entered.warehouseKg,400);
+  assert.equal(entered.arrivals.find(item=>item.id==="new-may").kg,3500);
+  assert.equal(entered.arrivals.find(item=>item.id==="existing").kg,11977);
+  assert.equal(forecast({...pool("brazil",existing),asOf:"2027-05-01"}).arrivals.some(item=>item.id==="new-may"),false);
+});
+
+test("a nominated PNG booking uses the exact Cropster lot balance without adding the original volume", () => {
+  const current = {...lot("PNG Korofeigu Organic B (JUL-DEC27)",["IAC",600],["Marrickville",120]),lotId:"PG-0174"};
+  const next = {...booking("IAC","png","PNG Korofeigu Organic B",1440,"Jul-2027 to Dec-2027"),
+    basis:"Cropster balance",lotId:"PG-0174",pricePerKg:12.16};
+  const [report] = addDatedSupply([pool("oh",current)],{records:[next]});
+  assert.equal(report.supply.warehouseKg,120);
+  assert.deepEqual(report.supply.arrivals.map(({kg,from})=>({kg,from})),[{kg:600,from:"2027-07-01"}]);
+});
+
 test("a dated replacement in Cropster covers the uniquely linked pool from its supplier window", () => {
   const crop = pool("shared-brazil", lot("Brazil Agueda",["Marrickville",50]), lot("Brazil Bom Dia",["IAC",300]));
   const replacement = lot("Brazil Agueda (JUN-27)",["IAC",1200],["Marrickville",30]);
@@ -217,9 +245,12 @@ test("OH draws from PNG Organic from the switch date while retaining measured OH
 function exportFixture(image = new Uint8Array([1,2,3])) {
   const cells = Object.entries({A1:"Volcafe Updated 1/12/2026", A3:"IAC Updated 1/12/2026",
     B4:"S.Ctr.", G4:"Grade", K4:"Remaining quantity (kg)", L4:"Shipment",
-    G5:"Brazil Agueda", L5:"Jun-2027 to Dec-2027", G6:"Brazil Bom Dia", L6:"Aug-2026 to Nov-2026"})
+    G5:"Brazil Agueda", L5:"Jun-2027 to Dec-2027", G6:"Brazil Bom Dia", L6:"Aug-2026 to Nov-2026",
+    A10:"Confirmed supplier bookings", A11:"Supplier", B11:"Contract no.", C11:"Contract date", D11:"Grade",
+    E11:"Bags", F11:"Kg per bag", G11:"Contract kg", H11:"Shipment", I11:"AUD/kg", J11:"Cropster lot", K11:"Forecast basis", L11:"Source",
+    A12:"IAC", B12:"202", D12:"Brazil Agueda", H12:"May-2027 to Jun-2027", K12:"Future booking"})
     .map(([key,value])=>`<c r="${key}" t="inlineStr"><is><t>${value}</t></is></c>`).join("") +
-    Object.entries({B5:"101.0",I5:"10.0",J5:60,K5:600,B6:102,I6:3,J6:60,K6:170})
+    Object.entries({B5:"101.0",I5:"10.0",J5:60,K5:600,B6:102,I6:3,J6:60,K6:170,E12:70,F12:59,G12:4130,I12:10.03})
       .map(([key,value])=>`<c r="${key}"><v>${value}</v></c>`).join("");
   const files = {
     "xl/workbook.xml":'<workbook><sheet name="CONTRACTS" r:id="rId1"/></workbook>',
@@ -239,13 +270,14 @@ test("supplier tables validate remaining kg and a changed image never reuses its
   const snapshot = JSON.stringify({sha256,asOf:"2026-12-01",reportedTotalKg:120,rows:[["1","CO Supremo",100,"DEC26-MAY27"]]});
   const result = await readSupplierContracts(exportFixture(picture),snapshot);
   assert.deepEqual(result.records.map(({supplier,id,kg})=>({supplier,id,kg})),[
-    {supplier:"Volcafe",id:"1",kg:100},{supplier:"IAC",id:"101",kg:600},
+    {supplier:"Volcafe",id:"1",kg:100},{supplier:"IAC",id:"101",kg:600},{supplier:"IAC",id:"202",kg:4130},
   ]);
+  assert.equal(result.records.at(-1).basis,"Future booking");
   assert.equal(result.sources[0].unreconciledKg,20);
   assert.equal(result.sources[1].skipped,1);
   const changed = await readSupplierContracts(exportFixture(new Uint8Array([3,2,1])),snapshot);
   assert.equal(changed.sources[0].status,"image-needs-review");
-  assert.deepEqual(changed.records.map(row=>row.supplier),["IAC"]);
+  assert.deepEqual(changed.records.map(row=>row.supplier),["IAC","IAC"]);
 });
 
 test("the calendar flags booking gaps even on contracted lanes, and separates release risk and missing data", () => {

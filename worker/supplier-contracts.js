@@ -70,6 +70,30 @@ function readStructured(sheet, supplier, row, lastRow) {
   return { records, skipped };
 }
 
+function readConfirmedBookings(sheet) {
+  const cell = (col, row) => sheet.cells.get(col + row)?.value?.trim() || "";
+  const anchors = [...sheet.cells].filter(([ref, item]) => /^A\d+$/.test(ref) && item.value?.trim() === "Confirmed supplier bookings");
+  if (anchors.length !== 1) return [];
+  const heading = Number(anchors[0][0].slice(1)) + 1;
+  const headers = ["Supplier", "Contract no.", "Contract date", "Grade", "Bags", "Kg per bag", "Contract kg", "Shipment", "AUD/kg", "Cropster lot", "Forecast basis", "Source"];
+  if (!headers.every((name, index) => cell(String.fromCharCode(65 + index), heading) === name)) return [];
+  const records = [];
+  const duplicates = new Set();
+  for (let row = heading + 1; row <= heading + 100 && cell("A", row); row++) {
+    const supplier = cell("A", row), id = cell("B", row), pricePerKg = Number(cell("I", row));
+    const bags = Number(cell("E", row)), bagKg = Number(cell("F", row)), kg = Number(cell("G", row));
+    const lotId = cell("J", row), basis = cell("K", row);
+    if (!suppliers.includes(supplier) || !["Future booking", "Cropster balance", "Unassigned"].includes(basis) ||
+      !Number.isSafeInteger(bags) || bags < 1 || bagKg < 1 || Math.abs(kg - bags * bagKg) > 0.01 ||
+      !Number.isFinite(pricePerKg) || pricePerKg <= 0 || (basis === "Cropster balance" && !/^PG-\d+$/.test(lotId))) continue;
+    const record = rowRecord(supplier, id, cell("D", row), kg, cell("H", row));
+    if (!record) continue;
+    if (records.some(item => item.supplier === supplier && item.id === id)) duplicates.add(supplier + ":" + id);
+    records.push({ ...record, basis, pricePerKg, ...(lotId ? { lotId } : {}) });
+  }
+  return records.filter(record => !duplicates.has(record.supplier + ":" + record.id));
+}
+
 export async function readSupplierContracts(bytes, verifiedImage = null) {
   const empty = () => ({ records: [], sources: suppliers.map(name => ({ name, asOf: null, status: "unavailable" })) });
   try {
@@ -109,6 +133,10 @@ export async function readSupplierContracts(bytes, verifiedImage = null) {
         ? Math.abs(snapshot.reportedTotalKg - rows.reduce((sum, item) => sum + item.kg, 0)) : 0;
       result.sources.push({ name, asOf, status: verified ? "verified-image" : image ? "image-needs-review" : "unavailable", ...(unreconciledKg ? { unreconciledKg } : {}) });
     }
+    const bookings = readConfirmedBookings(sheet);
+    const amended = new Set(bookings.map(item => item.supplier + ":" + item.id));
+    result.records = [...result.records.filter(item => !amended.has(item.supplier + ":" + item.id)), ...bookings];
+    if (bookings.length) result.sources.push({ name:"Confirmed supplier bookings", status:"read", bookingCount:bookings.length });
     return result;
   } catch { return empty(); }
 }

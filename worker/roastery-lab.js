@@ -630,6 +630,7 @@ export function labReport(data = {}, today = sydneyDate()) {
     const kg = recordedStock.has(id) ? round(coffee.kg) : null;
     return {
       name, kg, avgMonthlyKg,
+      ...(Number.isFinite(coffee?.pricePerKg) ? {pricePerKg:coffee.pricePerKg} : {}),
       twoMonthAverageKg: twoMonthTotal === null ? null : round(twoMonthTotal / 2),
       lastMonthKg: lastMonthUse.coffees.get(id) ?? (lastMonthUse.complete ? 0 : null),
       depletionMonth: stockAsOf && kg !== null && monthlyKg !== null ? forecastMonth(stockAsOf, coffee.kg, monthlyKg) : null,
