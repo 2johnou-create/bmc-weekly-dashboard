@@ -264,6 +264,16 @@ export const roasteryLabPage = String.raw`<!doctype html>
     .skip-link:focus { top: .7rem; z-index: 2; }
     .invoice-card { grid-column:1 / -1; }
     .invoice-card > summary .large { overflow-wrap:anywhere; }
+    .invoice-snapshot { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:.4rem; margin:.8rem 0 .45rem; }
+    .invoice-snapshot-month { display:grid; align-content:start; gap:.18rem; background:#f5f7f4; border:1px solid var(--line); border-radius:.35rem; padding:.45rem .55rem; min-width:0; }
+    .invoice-snapshot-month[aria-current=date] { border-color:var(--green); background:#e8eee6; }
+    .invoice-snapshot-month strong { font-size:.82rem; color:var(--green); }
+    .invoice-snapshot-month span { font-size:.8rem; line-height:1.2; overflow-wrap:anywhere; font-variant-numeric:tabular-nums; }
+    .invoice-snapshot-month .invoice-actual { font-weight:750; }
+    .invoice-snapshot-month .invoice-plan { color:var(--muted); }
+    .invoice-snapshot-month .invoice-plan strong { color:inherit; }
+    .invoice-snapshot-month .invoice-no-amount { color:var(--muted); }
+    .invoice-snapshot-note { display:block; color:var(--muted); font-size:.79rem; }
     .invoice-year { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:.35rem; margin:.55rem 0 1rem; }
     .invoice-month { display:grid; align-content:start; gap:.2rem; min-height:3.7rem; padding:.45rem .55rem; border:1px solid var(--line); border-radius:.35rem; background:var(--paper); color:var(--ink); font:inherit; text-align:left; }
     .invoice-month:hover { border-color:var(--green); }
@@ -279,7 +289,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
     .invoice-download { text-decoration:underline; text-underline-offset:.18em; color:var(--green); padding:.3rem 0; font-weight:700; }
     .invoice-totals { display:flex; flex-wrap:wrap; gap:.4rem .9rem; font-size:.9rem; padding:.48rem 0; color:var(--green); }
     .invoice-card .purchase-extra { padding:.4rem 0; }
-    @media (max-width:40rem) { .invoice-year { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+    @media (max-width:40rem) { .invoice-year,.invoice-snapshot { grid-template-columns:repeat(3,minmax(0,1fr)); } }
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     @media (min-width: 58.01rem) and (max-height: 50rem) {
       .bar { min-height: 3.4rem; }
@@ -547,6 +557,8 @@ export const roasteryLabPage = String.raw`<!doctype html>
             <span id="invoiceCurrentTotal" class="large">—</span>
             <span id="invoiceCurrentCaption" class="caption">Due this month</span>
             <span id="invoiceNextDue" class="caption"></span>
+            <span id="invoiceSnapshotMonths" class="invoice-snapshot" role="list" aria-label="Monthly amounts due, last three months and next eight months"></span>
+            <span id="invoiceSnapshotNote" class="invoice-snapshot-note"></span>
           </summary>
           <div class="card-body">
             <p id="invoiceMailboxNote" class="note"></p>
@@ -560,6 +572,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
             <section aria-labelledby="invoiceMonthTitle" class="invoice-section">
               <h2 id="invoiceMonthTitle" aria-live="polite"></h2>
               <div id="invoiceSupplierTotals" class="invoice-totals"></div>
+              <p id="invoiceMonthPlanTotal" class="note" hidden></p>
               <p id="invoiceMonthEmpty" class="note"></p>
               <ul id="invoiceMonthRows" class="invoice-list"></ul>
               <p class="note">Totals are by invoice due date. Payment status isn’t tracked here.</p>
@@ -746,13 +759,13 @@ export const roasteryLabPage = String.raw`<!doctype html>
       for (const row of rows) totals.set(row.currency, (totals.get(row.currency) || 0) + row.amountCents);
       return [...totals].sort(([left], [right]) => left.localeCompare(right));
     }
-    function invoiceMoney(code, cents, exact = true) {
+    function invoiceMoney(code, cents) {
       const formatter = new Intl.NumberFormat('en-AU', { style:'currency', currency:code,
-        currencyDisplay:'narrowSymbol', maximumFractionDigits:exact ? 2 : 0, minimumFractionDigits:exact ? 2 : 0 });
+        currencyDisplay:'narrowSymbol', maximumFractionDigits:2, minimumFractionDigits:2 });
       return formatter.format(cents / 100) + (code === 'AUD' ? '' : ' ' + code);
     }
-    function invoiceTotals(rows, exact) {
-      return sumInvoices(rows).map(([code, cents]) => invoiceMoney(code, cents, exact)).join(' + ');
+    function invoiceTotals(rows) {
+      return sumInvoices(rows).map(([code, cents]) => invoiceMoney(code, cents)).join(' + ');
     }
     function invoiceRow(name, bits, id = null) {
       const item = node('li', undefined, 'invoice-row');
@@ -774,6 +787,36 @@ export const roasteryLabPage = String.raw`<!doctype html>
       return invoiceRow([supplier, row.reference].filter(Boolean).join(' · '),
         [row.conflict && 'Different versions received', due, value, row.dueBasis === 'terms' && 'From invoice terms'], row.id);
     }
+    function invoiceMonthSummary(month) {
+      const raw = invoiceArchive.monthly?.[month];
+      const verified = Object.entries(raw?.verifiedCents || {}).sort(([left], [right]) => left.localeCompare(right))
+        .map(([code, cents]) => invoiceMoney(code, cents)).join(' + ');
+      const plan = Number.isFinite(raw?.orderPlanCents) ? '$' + quoteFormat.format(raw.orderPlanCents / 100) : '';
+      return { verified, plan };
+    }
+    function renderInvoiceSnapshot(current, statusText) {
+      const cells = [];
+      for (let offset = -3; offset <= 8; offset++) {
+        const first = new Date(current + '-01T00:00:00Z');
+        first.setUTCMonth(first.getUTCMonth() + offset);
+        const month = first.toISOString().slice(0, 7);
+        const totals = invoiceMonthSummary(month);
+        const tile = node('span', undefined, 'invoice-snapshot-month');
+        tile.setAttribute('role', 'listitem');
+        if (!offset) tile.setAttribute('aria-current', 'date');
+        tile.append(node('strong', monthText(month)));
+        if (totals.verified) tile.append(node('span', totals.verified + ' invoiced', 'invoice-actual'));
+        if (totals.plan) {
+          const plan = node('span', undefined, 'invoice-plan');
+          plan.append(node('strong', totals.plan), ' Order Plan');
+          tile.append(plan);
+        }
+        if (!totals.verified && !totals.plan) tile.append(node('span', 'No amount on file', 'invoice-no-amount'));
+        cells.push(tile);
+      }
+      el('invoiceSnapshotMonths').replaceChildren(...cells);
+      el('invoiceSnapshotNote').textContent = 'Totals by due month. Order Plan amounts and inbox invoices have separate totals.' + (statusText ? ' ' + statusText : '');
+    }
     function renderInvoiceCalendar() {
       if (!invoiceArchive) return;
       const { today, invoices = [], contracts = [], plannedPayments = [], suppliers = {}, mailbox = {} } = invoiceArchive;
@@ -789,12 +832,13 @@ export const roasteryLabPage = String.raw`<!doctype html>
       const thisMonth = rowsByMonth.get(current) || [];
       const rows = rowsByMonth.get(month) || [];
       const next = invoices.find(row => row.dueDate >= today)?.dueDate;
-      const historyKnown = mailbox.status === 'current' && mailbox.coverageStart <= current + '-01';
-      el('invoiceCurrentTotal').textContent = invoiceTotals(thisMonth, true) || (historyKnown && !mailbox.unverified && !invoiceArchive.review.length ? '$0.00' : missing);
-      el('invoiceCurrentCaption').textContent = 'Due in ' + dateText(current + '-01', fullMonthFormat) +
+      const currentTotals = invoiceMonthSummary(current);
+      const usingPlan = !currentTotals.verified && Boolean(currentTotals.plan);
+      el('invoiceCurrentTotal').textContent = currentTotals.verified || currentTotals.plan || missing;
+      el('invoiceCurrentCaption').textContent = (usingPlan ? 'Order Plan due in ' : 'Invoiced for ') + dateText(current + '-01', fullMonthFormat) +
         (thisMonth.length ? ' · ' + thisMonth.length + (thisMonth.length === 1 ? ' invoice' : ' invoices') : '');
       el('invoiceNextDue').textContent = next ? 'Next due ' + dateText(next) + ' · ' +
-        invoiceTotals(invoices.filter(row => row.dueDate === next), true) : '';
+        invoiceTotals(invoices.filter(row => row.dueDate === next)) : '';
       const statusText = {
         disconnected: 'BMC inbox sync is awaiting its read-only connection.',
         unavailable: 'The invoice archive could not be read. Try Refresh.',
@@ -805,31 +849,36 @@ export const roasteryLabPage = String.raw`<!doctype html>
       const skipped = mailbox.unverified ? mailbox.unverified + (mailbox.unverified === 1 ? ' attachment needs' : ' attachments need') +
         ' checking in the BMC inbox.' : '';
       el('invoiceMailboxNote').textContent = [statusText, skipped, invoiceArchive.truncated && 'The archive display reached its invoice limit.'].filter(Boolean).join(' ');
+      renderInvoiceSnapshot(current, mailbox.status === 'current' ? '' : statusText);
       el('invoiceYearLabel').textContent = String(year);
       el('invoicePreviousYear').disabled = year <= Number(today.slice(0, 4)) - 1;
-      el('invoiceNextYear').disabled = year >= Math.max(Number(today.slice(0, 4)) + 1, ...invoices.map(row => Number(row.dueDate.slice(0, 4))), ...contracts.map(row => Number(row.through.slice(0, 4))));
+      el('invoiceNextYear').disabled = year >= Math.max(Number(today.slice(0, 4)) + 1, ...invoices.map(row => Number(row.dueDate.slice(0, 4))), ...contracts.map(row => Number(row.through.slice(0, 4))), ...Object.keys(invoiceArchive.monthly || {}).map(key => Number(key.slice(0, 4))));
       const yearMonths = [];
       for (let index = 1; index <= 12; index++) {
         const key = year + '-' + String(index).padStart(2, '0');
-        const monthRows = rowsByMonth.get(key) || [];
+        const totals = invoiceMonthSummary(key);
         const label = monthText(key).split(' ')[0];
         const button = node('button', undefined, 'invoice-month');
         button.type = 'button';
         button.dataset.month = key;
         button.setAttribute('aria-pressed', String(key === month));
-        const monthTotal = invoiceTotals(monthRows, false);
-        if (monthTotal) button.dataset.due = 'true';
-        button.setAttribute('aria-label', monthText(key) + (monthTotal ? ', ' + invoiceTotals(monthRows, true) + ' due' : ', no verified invoices'));
-        button.append(node('strong', label), node('span', monthTotal || missing));
+        if (totals.verified || totals.plan) button.dataset.due = 'true';
+        const amounts = [totals.verified && totals.verified + ' invoiced', totals.plan && totals.plan + ' Order Plan'].filter(Boolean);
+        button.setAttribute('aria-label', [monthText(key), ...amounts].join(', '));
+        button.append(node('strong', label), ...amounts.map(amount => node('span', amount)));
+        if (!amounts.length) button.append(node('span', missing));
         yearMonths.push(button);
       }
       el('invoiceYearMonths').replaceChildren(...yearMonths);
 
       el('invoiceMonthTitle').textContent = 'Due in ' + dateText(month + '-01', fullMonthFormat);
       el('invoiceMonthEmpty').textContent = rows.length ? '' : 'No verified invoices for this month.';
+      const selectedPlan = invoiceMonthSummary(month).plan;
+      el('invoiceMonthPlanTotal').textContent = selectedPlan ? selectedPlan + ' due in the Order Plan' : '';
+      el('invoiceMonthPlanTotal').hidden = !selectedPlan;
       el('invoiceMonthRows').replaceChildren(...rows.map(row => presentInvoice(row)));
       const totals = Object.entries(suppliers).flatMap(([key, name]) => {
-        const value = invoiceTotals(rows.filter(row => row.supplier === key), true);
+        const value = invoiceTotals(rows.filter(row => row.supplier === key));
         return value ? [node('strong', name + ' · ' + value)] : [];
       });
       el('invoiceSupplierTotals').replaceChildren(...totals);
@@ -1949,7 +1998,8 @@ export const roasteryLabPage = String.raw`<!doctype html>
       invoiceMonth = undefined;
       el('invoiceCard').open = false;
       for (const id of ['invoiceMonthRows', 'invoiceReviewRows', 'invoiceContractRows', 'invoicePlanRows',
-        'invoiceYearMonths', 'invoiceMonthTitle', 'invoiceSupplierTotals', 'invoiceNextDue', 'invoiceMailboxNote']) el(id).replaceChildren();
+        'invoiceYearMonths', 'invoiceMonthTitle', 'invoiceSupplierTotals', 'invoiceNextDue', 'invoiceMailboxNote',
+        'invoiceSnapshotMonths', 'invoiceSnapshotNote', 'invoiceMonthPlanTotal']) el(id).replaceChildren();
       el('invoiceCurrentTotal').textContent = missing;
       el('invoiceCurrentCaption').textContent = 'Due this month';
       safeSourceLink('invoicePlanSource', undefined);

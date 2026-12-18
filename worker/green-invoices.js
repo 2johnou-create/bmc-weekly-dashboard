@@ -7,8 +7,19 @@ export const MAILBOX = "roaster@blackmarketroasters.com.au";
 const PDF_LIMIT = 4 * 1024 * 1024;
 const PAGE_LIMIT = 12;
 const complete = row => Boolean(row.reference && row.dueDate && row.amountCents && row.currency);
-const normalizedRef = reference => reference?.toUpperCase().replace(/[^A-Z0-9]/g, "");
+const normalizedRef = reference => reference?.toUpperCase().replace(/[^A-Z0-9]/g, "").replace(/^INV(?=SI[0-9]+$)/, "");
 const referenceKey = row => row.supplier + ":" + normalizedRef(row.reference);
+const planReferencePatterns = {
+  volcafe: /\b(?:INV[ -]*)?(SI[ -]*[0-9]{6,})\b/gi,
+  iac: /\b(U1[ -]+[0-9]{6,})\b/gi,
+  list: /\b([0-9]{5,10})\b/g,
+};
+
+function planReference(supplier, source) {
+  const matches = new Set([...String(source || "").matchAll(planReferencePatterns[supplier])]
+    .map(match => normalizedRef(match[1])));
+  return matches.size === 1 ? [...matches][0] : null;
+}
 
 async function readPdf(request) {
   if (request.headers.get("content-type")?.split(";")[0] !== "application/pdf" || !request.body) throw new HttpError("A PDF attachment is required.", 415);
@@ -110,6 +121,21 @@ function oldestMonth(today) {
   return date.toISOString().slice(0, 10);
 }
 
+function monthlyInvoiceAmounts(invoices, plannedPayments) {
+  const months = {};
+  const month = date => months[date.slice(0, 7)] ??= { verifiedCents: {}, orderPlanCents: null };
+  for (const row of invoices) {
+    const totals = month(row.dueDate).verifiedCents;
+    totals[row.currency] = (totals[row.currency] || 0) + row.amountCents;
+  }
+  for (const row of plannedPayments) {
+    if (!row.dueDate) continue;
+    const entry = month(row.dueDate);
+    entry.orderPlanCents = (entry.orderPlanCents || 0) + Math.round(row.value * 100);
+  }
+  return months;
+}
+
 export function invoiceCalendar(rows, purchases, today) {
   const byReference = new Map();
   const review = [];
@@ -127,22 +153,31 @@ export function invoiceCalendar(rows, purchases, today) {
     else review.push(...versions.map(row => ({ ...row, conflict: values.size > 1 })));
   }
   const floor = oldestMonth(today);
+  const confirmedReferences = new Set(invoices.map(referenceKey));
+  const sheetReferences = new Set();
   const plannedPayments = (purchases?.events || []).flatMap(event => {
     const supplier = supplierForPlan(event.supplier, event.coffee);
     if (!supplier || event.kind !== "ordered" || !validDate(event.date) || event.date < floor ||
-      !event.dueDate || event.value == null || !event.coffee) return [];
-    if (invoices.some(row => row.supplier === supplier && normalizedRef(row.reference) === normalizedRef(event.invoice))) return [];
+      !validDate(event.dueDate) || !Number.isFinite(event.value) || event.value < 0 || !event.coffee) return [];
+    const reference = planReference(supplier, event.invoice);
+    const identity = reference && supplier + ":" + reference;
+    if (identity && confirmedReferences.has(identity)) return [];
+    const duplicate = identity && JSON.stringify([identity, event.dueDate, event.value]);
+    if (duplicate && sheetReferences.has(duplicate)) return [];
+    if (duplicate) sheetReferences.add(duplicate);
     return [{ supplier, orderDate: event.date, dueDate: event.dueDate >= event.date ? event.dueDate : null,
-      reference: event.invoice, coffee: event.coffee, value: event.value }];
+      reference: reference || event.invoice, coffee: event.coffee, value: event.value }];
   });
-  const contracts = (purchases?.contracts?.records || []).flatMap(contract => {
+  const supplierShipments = purchases?.contracts?.supplierShipments ?? purchases?.contracts;
+  const contracts = (supplierShipments?.records || []).flatMap(contract => {
     const supplier = supplierForPlan(contract.supplier);
     return supplier && contract.through >= floor ? [{ ...contract, supplier }] : [];
   });
   return {
     today, suppliers: Object.fromEntries(Object.entries(invoiceSuppliers).map(([key, entry]) => [key, entry.label])),
     invoices: invoices.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.supplier.localeCompare(b.supplier)), review,
-    contracts, contractSources: purchases?.contracts?.sources || [], plannedPayments,
+    contracts, contractSources: supplierShipments?.sources || [], plannedPayments,
+    monthly: monthlyInvoiceAmounts(invoices, plannedPayments),
     purchaseSource: purchases?.sourceUrl ?? null,
   };
 }

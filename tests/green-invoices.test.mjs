@@ -70,6 +70,27 @@ test('conflicting copies stay out of due totals and shipments keep their own win
   assert.equal(conflict.plannedPayments[0].dueDate, null);
 });
 
+test('monthly snapshot sums due dates by source and currency without counting matched sheet copies', () => {
+  const base = { supplier:'volcafe', kind:'ordered', date:'2026-12-18', dueDate:'2027-01-07', value:100.33, coffee:'Brazil' };
+  const coficom = { ...base, invoice:'Ordered\nSI2605526' };
+  const list = { ...base, supplier:'Others', coffee:'LS\nEthiopia', invoice:'ordered\n501422', value:229.99 };
+  const iac = { ...base, supplier:'INTERAMERICA', invoice:'U1-2603166', dueDate:'2027-02-15', value:300 };
+  const invalid = { ...base, invoice:'SI2604831', dueDate:'2026-01-07' };
+  const invoice = { id:'one', supplier:'volcafe', reference:'INVSI2605526', dueDate:'2027-01-07', amountCents:10033, currency:'AUD' };
+  const usdInvoice = { ...invoice, id:'two', reference:'SI2604830', currency:'USD', amountCents:14055 };
+  const confirmed = invoiceCalendar([invoice, usdInvoice], {
+    contracts:{ supplierShipments:{ records:[{ supplier:'IAC', id:'EXAMPLE', from:'2027-02-01', through:'2027-03-31' }] } },
+    events:[coficom, list, list, iac, invalid],
+  }, '2026-12-18');
+  assert.deepEqual(confirmed.monthly, {
+    '2027-01':{ verifiedCents:{ AUD:10033, USD:14055 }, orderPlanCents:22999 },
+    '2027-02':{ verifiedCents:{}, orderPlanCents:30000 },
+  });
+  assert.equal(confirmed.contracts[0].id, 'EXAMPLE');
+  assert.deepEqual(invoiceCalendar([], { events:[coficom, list, invalid] }, '2026-12-18').monthly['2027-01'],
+    { verifiedCents:{}, orderPlanCents:33032 });
+});
+
 test('PDF intake, idempotent storage, invoice calendar and private download work end to end', async () => {
   const DB = localDatabase(':memory:');
   const files = new Map();
