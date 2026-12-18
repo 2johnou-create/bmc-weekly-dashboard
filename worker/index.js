@@ -26,6 +26,7 @@ import { readRoasteryLab, saveLabCropster, mergeGreenCoverage } from "./roastery
 import { saveLabSettings } from "./roastery-lab-settings.js";
 import { readCoffeeC } from "./coffee-c.js";
 import { readPurchases } from "./purchases.js";
+import { getInvoicePdf, readInvoiceCalendar, receiveInvoice, saveInvoiceMailboxCheck } from "./green-invoices.js";
 import { readExpenses, saveExpenseReading } from "./expenses.js";
 import { readJohnCheers, saveJohnCheers } from "./john-cheers.js";
 import { readOnlineOrders, ONLINE_ORDERS_FOLDER_URL, ONLINE_ORDERS_CSV_HEADERS } from "./online-orders.js";
@@ -127,7 +128,7 @@ async function roasteryReport(env, { fresh = false, jobId = null, syncWebsite = 
   const report = {
     ...data,
     consumption: { ...data.consumption, coverage: mergeGreenCoverage(data.consumption, data.prices, purchases.contracts, sydneyDate(now)) },
-    coffeeC, purchases, generatedAt: now.toISOString(), cropsterRefresh: cropster.refresh,
+    coffeeC, purchases, greenInvoices: await readInvoiceCalendar(env.DB, purchases, now), generatedAt: now.toISOString(), cropsterRefresh: cropster.refresh,
   };
   const stored = await readSourceSyncLog(env.DB, jobId, week.start);
   report.sourceSync = mergeSourceSyncSummary(stored, sourceSyncSummary({ weekly: { week, generatedAt: now.toISOString(), cropsterRefresh: cropster.refresh, metrics: {} }, lab: report }));
@@ -505,6 +506,18 @@ export default {
         if (request.method === "GET") return json(await readWeeklyNote(env.DB, week.start));
         const input = await jsonInput(request, weeklyNoteBody);
         return json(await saveWeeklyNote(env.DB, week.start, input));
+      }
+      if (["/api/green-invoices/intake", "/api/green-invoices/mailbox"].includes(url.pathname)) {
+        if (request.method !== "POST") return json({ error: "Method not allowed." }, 405, { Allow: "POST" });
+        await requireCropsterWriter(request, env.GREEN_INVOICE_READER_TOKEN);
+        if (url.pathname.endsWith("/intake")) return json(await receiveInvoice(env, request));
+        const input = await jsonInput(request, { maximum: 512, missing: "Enter a mailbox check.", invalid: "Enter a valid mailbox check.", tooLarge: "The mailbox check is too large." });
+        return json(await saveInvoiceMailboxCheck(env.DB, input));
+      }
+      if (url.pathname.startsWith("/api/green-invoices/pdf/")) {
+        if (request.method !== "GET") return json({ error: "Method not allowed." }, 405, { Allow: "GET" });
+        await activeSession(request, env);
+        return await getInvoicePdf(env, url.pathname.split("/").at(-1), commonHeaders);
       }
       if (["/api/roastery-lab", "/api/roastery-lab/settings", "/api/roastery-lab/cropster"].includes(url.pathname)) {
         const action = url.pathname.split("/")[3];

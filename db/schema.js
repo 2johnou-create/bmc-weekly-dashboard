@@ -169,3 +169,28 @@ export const dashboardWeeklyRoastSummaries = sqliteTable("dashboard_weekly_roast
   greenValue: real("green_value").notNull(),
   recordedAt: integer("recorded_at").notNull(),
 });
+
+export const greenSupplierInvoices = sqliteTable("green_supplier_invoices", {
+  digest: text("digest").primaryKey(),
+  supplier: text("supplier").notNull(),
+  reference: text("reference"),
+  invoiceDate: text("invoice_date"),
+  dueDate: text("due_date"),
+  dueBasis: text("due_basis"),
+  currency: text("currency"),
+  amountCents: integer("amount_cents"),
+  filename: text("filename").notNull(),
+  receivedOn: text("received_on").notNull(),
+  storedAt: integer("stored_at").notNull(),
+}, table => [
+  index("green_supplier_invoices_due").on(table.dueDate),
+  index("green_supplier_invoices_ref").on(table.supplier, table.reference),
+]);
+
+export const greenInvoiceMailbox = sqliteTable("green_invoice_mailbox", {
+  id: integer("id").primaryKey(),
+  checkedAt: integer("checked_at").notNull(),
+  coverageStart: text("coverage_start").notNull(),
+  pending: integer("pending").notNull(),
+  unverified: integer("unverified").notNull(),
+});

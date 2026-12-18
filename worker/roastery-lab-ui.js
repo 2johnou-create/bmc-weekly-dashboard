@@ -262,6 +262,24 @@ export const roasteryLabPage = String.raw`<!doctype html>
     .sign-in input { margin-block: .35rem .75rem; }
     .skip-link { position: absolute; top: -5rem; left: .75rem; background: var(--paper); color: var(--ink); padding: .7rem; }
     .skip-link:focus { top: .7rem; z-index: 2; }
+    .invoice-card { grid-column:1 / -1; }
+    .invoice-card > summary .large { overflow-wrap:anywhere; }
+    .invoice-year { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:.35rem; margin:.55rem 0 1rem; }
+    .invoice-month { display:grid; align-content:start; gap:.2rem; min-height:3.7rem; padding:.45rem .55rem; border:1px solid var(--line); border-radius:.35rem; background:var(--paper); color:var(--ink); font:inherit; text-align:left; }
+    .invoice-month:hover { border-color:var(--green); }
+    .invoice-month[aria-pressed=true] { background:var(--green); color:white; border-color:var(--green); }
+    .invoice-month:not([aria-pressed=true])[data-due] { background:#e8eee6; }
+    .invoice-month span { font-size:.8rem; line-height:1.2; overflow-wrap:anywhere; }
+    .invoice-section { margin-top:.9rem; }
+    .invoice-section h2 { margin:0 0 .25rem; }
+    .invoice-list { list-style:none; padding:0; margin:.35rem 0; }
+    .invoice-row { display:flex; align-items:center; justify-content:space-between; gap:.35rem .85rem; flex-wrap:wrap; border-top:1px solid var(--line); padding:.52rem 0; }
+    .invoice-row div { display:grid; gap:.1rem; min-width:0; }
+    .invoice-row span,.invoice-row a { font-size:.83rem; overflow-wrap:anywhere; }
+    .invoice-download { text-decoration:underline; text-underline-offset:.18em; color:var(--green); padding:.3rem 0; font-weight:700; }
+    .invoice-totals { display:flex; flex-wrap:wrap; gap:.4rem .9rem; font-size:.9rem; padding:.48rem 0; color:var(--green); }
+    .invoice-card .purchase-extra { padding:.4rem 0; }
+    @media (max-width:40rem) { .invoice-year { grid-template-columns:repeat(3,minmax(0,1fr)); } }
     .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     @media (min-width: 58.01rem) and (max-height: 50rem) {
       .bar { min-height: 3.4rem; }
@@ -522,6 +540,53 @@ export const roasteryLabPage = String.raw`<!doctype html>
           </div>
         </details>
       </div>
+      <div class="grid market-grid">
+        <details id="invoiceCard" class="card invoice-card">
+          <summary>
+            <span class="card-head"><span class="card-title">Green coffee invoices</span><span class="disclosure" aria-hidden="true"></span></span>
+            <span id="invoiceCurrentTotal" class="large">—</span>
+            <span id="invoiceCurrentCaption" class="caption">Due this month</span>
+            <span id="invoiceNextDue" class="caption"></span>
+          </summary>
+          <div class="card-body">
+            <p id="invoiceMailboxNote" class="note"></p>
+            <div class="calendar-nav">
+              <h2 id="invoiceYearLabel"></h2>
+              <button id="invoicePreviousYear" type="button" class="button" aria-label="Previous invoice calendar year">‹</button>
+              <button id="invoiceThisMonth" type="button" class="button">This month</button>
+              <button id="invoiceNextYear" type="button" class="button" aria-label="Next invoice calendar year">›</button>
+            </div>
+            <div id="invoiceYearMonths" class="invoice-year" role="group" aria-labelledby="invoiceYearLabel"></div>
+            <section aria-labelledby="invoiceMonthTitle" class="invoice-section">
+              <h2 id="invoiceMonthTitle" aria-live="polite"></h2>
+              <div id="invoiceSupplierTotals" class="invoice-totals"></div>
+              <p id="invoiceMonthEmpty" class="note"></p>
+              <ul id="invoiceMonthRows" class="invoice-list"></ul>
+              <p class="note">Totals are by invoice due date. Payment status isn’t tracked here.</p>
+            </section>
+            <details id="invoiceReview" class="purchase-extra" hidden>
+              <summary id="invoiceReviewTitle">Invoices to check</summary>
+              <p class="note">These PDFs need a due date, invoice number, amount or currency check before they can count towards a total.</p>
+              <ul id="invoiceReviewRows" class="invoice-list"></ul>
+            </details>
+            <details class="purchase-extra">
+              <summary>Contract shipments and Order Plan</summary>
+              <section aria-labelledby="invoiceShipmentsTitle" class="invoice-section">
+                <h2 id="invoiceShipmentsTitle">Contract shipments</h2>
+                <p class="note">Shipment windows show when coffee is booked to arrive. One contract can span several months.</p>
+                <p id="invoiceShipmentNote" class="note"></p>
+                <ul id="invoiceContractRows" class="invoice-list"></ul>
+              </section>
+              <section aria-labelledby="invoicePlanTitle" class="invoice-section">
+                <h2 id="invoicePlanTitle">Payment dates in the Order Plan</h2>
+                <p id="invoicePlanNote" class="note">Spreadsheet entries are shown separately until there’s a matching invoice.</p>
+                <ul id="invoicePlanRows" class="invoice-list"></ul>
+                <a id="invoicePlanSource" class="purchase-source" target="_blank" rel="noopener noreferrer" hidden>Open Roasting Forward Planning</a>
+              </section>
+            </details>
+          </div>
+        </details>
+      </div>
       <form id="settingsForm" class="settings grid">
         <details class="card">
           <summary>
@@ -625,6 +690,7 @@ export const roasteryLabPage = String.raw`<!doctype html>
     const averageCoffeeNames = [...blendNames, 'Decaf'];
     const demandScenarioKey = 'bmc-lab-monthly-demand-v1';
     const demandScenario = readDemandScenario();
+    let invoiceArchive, invoiceMonth;
     let purchases;
     let purchaseRenderDay;
     let purchaseMonth = todaySydney().slice(0, 7);
@@ -674,6 +740,114 @@ export const roasteryLabPage = String.raw`<!doctype html>
       link.hidden = !allowed;
       if (allowed) link.href = url.href;
       else link.removeAttribute('href');
+    }
+    function sumInvoices(rows) {
+      const totals = new Map();
+      for (const row of rows) totals.set(row.currency, (totals.get(row.currency) || 0) + row.amountCents);
+      return [...totals].sort(([left], [right]) => left.localeCompare(right));
+    }
+    function invoiceMoney(code, cents, exact = true) {
+      const formatter = new Intl.NumberFormat('en-AU', { style:'currency', currency:code,
+        currencyDisplay:'narrowSymbol', maximumFractionDigits:exact ? 2 : 0, minimumFractionDigits:exact ? 2 : 0 });
+      return formatter.format(cents / 100) + (code === 'AUD' ? '' : ' ' + code);
+    }
+    function invoiceTotals(rows, exact) {
+      return sumInvoices(rows).map(([code, cents]) => invoiceMoney(code, cents, exact)).join(' + ');
+    }
+    function invoiceRow(name, bits, id = null) {
+      const item = node('li', undefined, 'invoice-row');
+      const lines = node('div');
+      lines.append(node('strong', name), node('span', bits.filter(Boolean).join(' · '), 'muted'));
+      item.append(lines);
+      if (typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)) {
+        const download = node('a', 'Download PDF', 'invoice-download');
+        download.href = '/api/green-invoices/pdf/' + id;
+        download.setAttribute('aria-label', 'Download invoice PDF for ' + name);
+        item.append(download);
+      }
+      return item;
+    }
+    function presentInvoice(row, checking = false) {
+      const supplier = invoiceArchive.suppliers?.[row.supplier] || row.supplier;
+      const due = row.dueDate ? 'Due ' + dateText(row.dueDate) : 'Due date needs checking';
+      const value = row.amountCents && row.currency ? invoiceMoney(row.currency, row.amountCents) : checking ? 'Amount or currency needs checking' : '';
+      return invoiceRow([supplier, row.reference].filter(Boolean).join(' · '),
+        [row.conflict && 'Different versions received', due, value, row.dueBasis === 'terms' && 'From invoice terms'], row.id);
+    }
+    function renderInvoiceCalendar() {
+      if (!invoiceArchive) return;
+      const { today, invoices = [], contracts = [], plannedPayments = [], suppliers = {}, mailbox = {} } = invoiceArchive;
+      const month = invoiceMonth || today.slice(0, 7);
+      const year = Number(month.slice(0, 4));
+      const current = today.slice(0, 7);
+      const rowsByMonth = new Map();
+      for (const row of invoices) {
+        const key = row.dueDate.slice(0, 7);
+        if (!rowsByMonth.has(key)) rowsByMonth.set(key, []);
+        rowsByMonth.get(key).push(row);
+      }
+      const thisMonth = rowsByMonth.get(current) || [];
+      const rows = rowsByMonth.get(month) || [];
+      const next = invoices.find(row => row.dueDate >= today)?.dueDate;
+      const historyKnown = mailbox.status === 'current' && mailbox.coverageStart <= current + '-01';
+      el('invoiceCurrentTotal').textContent = invoiceTotals(thisMonth, true) || (historyKnown && !mailbox.unverified && !invoiceArchive.review.length ? '$0.00' : missing);
+      el('invoiceCurrentCaption').textContent = 'Due in ' + dateText(current + '-01', fullMonthFormat) +
+        (thisMonth.length ? ' · ' + thisMonth.length + (thisMonth.length === 1 ? ' invoice' : ' invoices') : '');
+      el('invoiceNextDue').textContent = next ? 'Next due ' + dateText(next) + ' · ' +
+        invoiceTotals(invoices.filter(row => row.dueDate === next), true) : '';
+      const statusText = {
+        disconnected: 'BMC inbox sync is awaiting its read-only connection.',
+        unavailable: 'The invoice archive could not be read. Try Refresh.',
+        stale: 'The last inbox check is over two hours old.',
+        backfilling: 'The reader is still importing older BMC invoices.',
+        current: 'BMC inbox checked ' + dateText(mailbox.checkedAt, timeFormat) + ' Sydney time.',
+      }[mailbox.status] || '';
+      const skipped = mailbox.unverified ? mailbox.unverified + (mailbox.unverified === 1 ? ' attachment needs' : ' attachments need') +
+        ' checking in the BMC inbox.' : '';
+      el('invoiceMailboxNote').textContent = [statusText, skipped, invoiceArchive.truncated && 'The archive display reached its invoice limit.'].filter(Boolean).join(' ');
+      el('invoiceYearLabel').textContent = String(year);
+      el('invoicePreviousYear').disabled = year <= Number(today.slice(0, 4)) - 1;
+      el('invoiceNextYear').disabled = year >= Math.max(Number(today.slice(0, 4)) + 1, ...invoices.map(row => Number(row.dueDate.slice(0, 4))), ...contracts.map(row => Number(row.through.slice(0, 4))));
+      const yearMonths = [];
+      for (let index = 1; index <= 12; index++) {
+        const key = year + '-' + String(index).padStart(2, '0');
+        const monthRows = rowsByMonth.get(key) || [];
+        const label = monthText(key).split(' ')[0];
+        const button = node('button', undefined, 'invoice-month');
+        button.type = 'button';
+        button.dataset.month = key;
+        button.setAttribute('aria-pressed', String(key === month));
+        const monthTotal = invoiceTotals(monthRows, false);
+        if (monthTotal) button.dataset.due = 'true';
+        button.setAttribute('aria-label', monthText(key) + (monthTotal ? ', ' + invoiceTotals(monthRows, true) + ' due' : ', no verified invoices'));
+        button.append(node('strong', label), node('span', monthTotal || missing));
+        yearMonths.push(button);
+      }
+      el('invoiceYearMonths').replaceChildren(...yearMonths);
+
+      el('invoiceMonthTitle').textContent = 'Due in ' + dateText(month + '-01', fullMonthFormat);
+      el('invoiceMonthEmpty').textContent = rows.length ? '' : 'No verified invoices for this month.';
+      el('invoiceMonthRows').replaceChildren(...rows.map(row => presentInvoice(row)));
+      const totals = Object.entries(suppliers).flatMap(([key, name]) => {
+        const value = invoiceTotals(rows.filter(row => row.supplier === key), true);
+        return value ? [node('strong', name + ' · ' + value)] : [];
+      });
+      el('invoiceSupplierTotals').replaceChildren(...totals);
+      const review = invoiceArchive.review || [];
+      el('invoiceReview').hidden = !review.length;
+      el('invoiceReviewTitle').textContent = 'Invoices to check (' + review.length + ')';
+      el('invoiceReviewRows').replaceChildren(...review.map(row => presentInvoice(row, true)));
+
+      const shipments = contracts.filter(row => row.from.slice(0, 7) <= month && row.through.slice(0, 7) >= month);
+      el('invoiceShipmentNote').textContent = shipments.length ? '' : 'No supplier contract windows recorded for this month.';
+      el('invoiceContractRows').replaceChildren(...shipments.map(row => invoiceRow(suppliers[row.supplier] + ' · ' + row.id,
+        [row.grade, withUnit(row.kg, 'kg'), dateText(row.from) + (row.through !== row.from ? ' to ' + dateText(row.through) : '')])));
+      const selections = plannedPayments.filter(row => row.dueDate?.slice(0, 7) === month || !row.dueDate && row.orderDate.slice(0, 7) === month);
+      el('invoicePlanNote').textContent = selections.length ?
+        'Spreadsheet entries are shown separately until there’s a matching invoice.' : 'No unmatched dated Order Plan entries for this month.';
+      el('invoicePlanRows').replaceChildren(...selections.map(row => invoiceRow(suppliers[row.supplier] + (row.reference ? ' · ' + row.reference : ''),
+        [row.dueDate ? 'Sheet due date ' + dateText(row.dueDate) : 'Check sheet year · ordered ' + dateText(row.orderDate), '$' + quoteFormat.format(row.value), row.coffee])));
+      safeSourceLink('invoicePlanSource', invoiceArchive.purchaseSource);
     }
     function renderCoffeeC(quote = {}) {
       const available = quote.status !== 'unavailable' && Number.isFinite(quote.price);
@@ -1722,6 +1896,8 @@ export const roasteryLabPage = String.raw`<!doctype html>
       }
       renderCoffeeC(data.coffeeC);
       renderPurchases(data.purchases, { fresh });
+      invoiceArchive = data.greenInvoices;
+      renderInvoiceCalendar();
       renderSettings(data.settings);
       message('status', sourceStatus(data.source));
       el('cropsterFreshness').textContent = cropsterRefreshText(data);
@@ -1769,6 +1945,14 @@ export const roasteryLabPage = String.raw`<!doctype html>
       averageInputsReady = false;
       el('monthDemandRows').replaceChildren();
       el('monthDemand').hidden = true;
+      invoiceArchive = undefined;
+      invoiceMonth = undefined;
+      el('invoiceCard').open = false;
+      for (const id of ['invoiceMonthRows', 'invoiceReviewRows', 'invoiceContractRows', 'invoicePlanRows',
+        'invoiceYearMonths', 'invoiceMonthTitle', 'invoiceSupplierTotals', 'invoiceNextDue', 'invoiceMailboxNote']) el(id).replaceChildren();
+      el('invoiceCurrentTotal').textContent = missing;
+      el('invoiceCurrentCaption').textContent = 'Due this month';
+      safeSourceLink('invoicePlanSource', undefined);
       purchases = undefined;
       purchaseRenderDay = undefined;
       purchaseMonth = todaySydney().slice(0, 7);
@@ -1913,6 +2097,25 @@ export const roasteryLabPage = String.raw`<!doctype html>
       demandScenario.averages = {};
       demandScenario.enabled = false;
       updateDemandProjection('averageStatus', 'Cropster averages restored.', { resetAverage:true });
+    });
+    el('invoiceYearMonths').addEventListener('click', event => {
+      const button = event.target.closest('button[data-month]');
+      if (!button) return;
+      invoiceMonth = button.dataset.month;
+      renderInvoiceCalendar();
+      el('invoiceYearMonths').querySelector('[aria-pressed=true]')?.focus();
+    });
+    function changeInvoiceYear(offset) {
+      if (!invoiceArchive) return;
+      const selected = invoiceMonth || invoiceArchive.today.slice(0, 7);
+      invoiceMonth = String(Number(selected.slice(0, 4)) + offset) + selected.slice(4);
+      renderInvoiceCalendar();
+    }
+    el('invoicePreviousYear').addEventListener('click', () => changeInvoiceYear(-1));
+    el('invoiceNextYear').addEventListener('click', () => changeInvoiceYear(1));
+    el('invoiceThisMonth').addEventListener('click', () => {
+      invoiceMonth = undefined;
+      renderInvoiceCalendar();
     });
     el('purchasePrevious').addEventListener('click', () => changePurchaseMonth(-1));
     el('purchaseNext').addEventListener('click', () => changePurchaseMonth(1));
